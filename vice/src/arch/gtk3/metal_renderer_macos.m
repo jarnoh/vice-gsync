@@ -250,7 +250,7 @@ static BOOL kokoError(libra_error_t error)
     output:(id<MTLTexture>)output command:(id<MTLCommandBuffer>)command
 {
     const char *path = getenv("VICE_KOKO_PRESET");
-    if (!path || !*path || kokoFailed || frame.shader.hscale != 2) return NO;
+    if (!path || !*path || kokoFailed || !frame.display) return NO;
     unsigned width = lround(output.width * frame.scaleX);
     unsigned height = lround(output.height * frame.scaleY);
     if (width < 32 || height < 32) return NO;
@@ -260,7 +260,21 @@ static BOOL kokoError(libra_error_t error)
             kokoError(libra_mtl_filter_chain_create(&preset, queue, NULL, &kokoChain))) {
             goto failed;
         }
-        NSLog(@"VICE koko-aio loaded %s, S-Video %ux%u", path, frame.width, frame.height);
+        NSLog(@"VICE koko-aio loaded %s, input %ux%u", path, frame.width, frame.height);
+    }
+    if (kokoDisplay != frame.display) {
+        /* The 1084S preset shrinks the tube to fit the cabinet. Disable
+           that transform with the artwork so the tube fills the viewport. */
+        static const char *const artwork[] = {
+            "DO_GLOBAL_SHZO", "DO_BEZEL", "DO_BG_IMAGE", "DO_AMBILIGHT", "DO_SPOT"
+        };
+        for (size_t i = 0; i < sizeof(artwork) / sizeof(artwork[0]); i++) {
+            if (kokoError(libra_mtl_filter_chain_set_param(&kokoChain,
+                    artwork[i], frame.display == 2 ? 1.0f : 0.0f))) {
+                goto failed;
+            }
+        }
+        kokoDisplay = frame.display;
     }
     if (kokoOutput.width != width || kokoOutput.height != height) {
         [kokoOutput release];
@@ -631,6 +645,9 @@ static void metal_worker(void *job_data, void *pool_data)
             p->mask_bend = (float)config->crt_shader_mask_bend;
             p->halation = config->crt_shader_halation * 0.005f;
             p->vignette = config->crt_shader_vignette * 0.01f;
+#ifdef VICE_LIBRA
+            frame.display = config->crt_shader_display;
+#endif
             p->hscale = buffer->hscale;
             p->convergence = p->mono ? 0 : config->crt_shader_convergence * 0.01f;
         }

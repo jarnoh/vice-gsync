@@ -252,6 +252,9 @@ struct video_render_config_s {
     int crt_shader_convergence;    /* <CHIP>CRTShaderConvergence, red/blue beam offset, 0..100 % */
     int crt_shader_monitor;        /* <CHIP>CRTShaderMonitor, 0 = colour, 1 = black & white, 2 = green, 3 = amber */
     int crt_shader_pal_emulation;  /* <CHIP>CRTShaderPALEmulation, 1 = VICE's PAL/NTSC emulation under the shader */
+#ifdef VICE_LIBRA
+    int crt_shader_display; /* 0 native, 1 1084S screen, 2 1084S cabinet */
+#endif
     int crt_shader_svideo;         /* <CHIP>CRTShaderSVideo, 1 = S-Video signal emulation under the shader */
     int crt_shader_svideo_bandwidth;    /* <CHIP>CRTShaderSVideoBandwidth, filter length, 1..21 half pixels */
     int crt_shader_svideo_rise;         /* <CHIP>CRTShaderSVideoLumaRise, 10..40 tenths of a pixel */

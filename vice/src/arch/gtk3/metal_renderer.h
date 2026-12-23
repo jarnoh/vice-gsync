@@ -23,6 +23,9 @@ typedef struct {
     double nominal;
     unsigned int queued, dropped;
     char kind;
+#ifdef VICE_LIBRA
+    int display;
+#endif
     int crt;
     int field;
     crt_shader_constants_t shader;
@@ -58,6 +61,7 @@ typedef struct {
 #ifdef VICE_LIBRA
     libra_mtl_filter_chain_t kokoChain;
     id<MTLTexture> kokoOutput;
+    int kokoDisplay;
     BOOL kokoFailed;
 #endif
 }

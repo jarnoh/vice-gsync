@@ -820,6 +820,17 @@ static int set_crt_shader_svideo_chroma_noise(int val, void *canvas)
     return 0;
 }
 
+#ifdef VICE_LIBRA
+static int set_crt_shader_display(int val, void *canvas)
+{
+    if (val < 0 || val > 2) {
+        return -1;
+    }
+    ((video_canvas_t *)canvas)->videoconfig->crt_shader_display = val;
+    return 0;
+}
+#endif
+
 /* GPU CRT shader: S-Video random line offset */
 static int set_crt_shader_svideo_jitter(int val, void *canvas)
 {
@@ -870,6 +881,9 @@ static const char * const vname_chip_gloptions_int[] = {
     "CRTShaderSVideoLumaNoise",
     "CRTShaderSVideoChromaNoise",
     "CRTShaderSVideoJitter",
+#ifdef VICE_LIBRA
+    "CRTShaderDisplay",
+#endif
     NULL };
 
 /** \brief  Resource registration template for "${CHIP}AspectMode"
@@ -921,6 +935,9 @@ static resource_int_t resources_chip_gloptions_int[] =
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_svideo_luma_noise, NULL },
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_svideo_chroma_noise, NULL },
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_svideo_jitter, NULL },
+#ifdef VICE_LIBRA
+    { NULL, 1                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_display, NULL },
+#endif
     RESOURCE_INT_LIST_END
 };
 
@@ -1589,6 +1606,9 @@ int video_resources_chip_init(const char *chipname,
         resources_chip_gloptions_int[36].value_ptr = &((*canvas)->videoconfig->crt_shader_svideo_luma_noise);
         resources_chip_gloptions_int[37].value_ptr = &((*canvas)->videoconfig->crt_shader_svideo_chroma_noise);
         resources_chip_gloptions_int[38].value_ptr = &((*canvas)->videoconfig->crt_shader_svideo_jitter);
+#ifdef VICE_LIBRA
+        resources_chip_gloptions_int[39].value_ptr = &((*canvas)->videoconfig->crt_shader_display);
+#endif
 
         /* beam simulation persistence/decay: the fork's VIC-II defaults */
         resources_chip_gloptions_int[7].factory_value = 50;

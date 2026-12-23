@@ -25,9 +25,20 @@ composite bleed and NTSC artifacts, and skips simulated loss of sync when
 resizing or taking a capture. VICE composites the result into its normal
 viewport. The monitor artwork is inside that viewport.
 
+In GPU CRT shader controls, **Display** selects the renderer independently
+of **S-Video signal**. The C64 resource is `VICIICRTShaderDisplay`.
+
+- 0 selects Native CRT.
+- 1 selects 1084S screen only (default), with the tube filling the viewport.
+- 2 selects 1084S monitor and wall, including the bezel and ambient light.
+
+Turning off S-Video keeps the chosen display and uses the ordinary VICE
+input at one sample per pixel. The launcher enables S-Video on each start.
+Pass `+VICIIcrtshadersvideo` to start with it off.
+
 The native shader controls have no effect on koko's display stage. S-Video
 controls still apply. Launch vice/out/koko/x64sc without VICE_KOKO_PRESET
-for the native renderer. Rotation, single-sample input and non-Metal
+for the native renderer. Rotation and non-Metal
 backends follow the existing paths. A preset load or encoding error falls
 back to the native CRT for the rest of the renderer's lifetime.
 
@@ -40,4 +51,4 @@ tools/run-koko-macos.sh -sounddev dummy -initbreak ready -moncommands "$k/check.
 ```
 
 Look for a koko-aio load message with 768x272 input at standard PAL borders.
-The 1440x1080 capture should show the BASIC prompt inside the 1084S bezel.
+The 1440x1080 capture should show the BASIC prompt without a bezel by default.

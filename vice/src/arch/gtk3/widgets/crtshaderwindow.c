@@ -85,6 +85,9 @@ static const char * const shader_resources[] = {
     "CRTShaderSVideoLumaNoise",
     "CRTShaderSVideoChromaNoise",
     "CRTShaderSVideoJitter",
+#ifdef VICE_LIBRA
+    "CRTShaderDisplay",
+#endif
     NULL
 };
 

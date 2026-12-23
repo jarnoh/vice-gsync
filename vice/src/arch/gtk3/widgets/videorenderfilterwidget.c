@@ -516,6 +516,21 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
     GPtrArray *mask_controls;
     GPtrArray *colour_controls;
 
+#ifdef VICE_LIBRA
+    const char *preset = g_getenv("VICE_KOKO_PRESET");
+    if (preset && *preset) {
+        static const vice_gtk3_combo_entry_int_t displays[] = {
+            { "Native CRT", 0 },
+            { "1084S — screen only", 1 },
+            { "1084S — monitor and wall", 2 },
+            VICE_GTK3_COMBO_ENTRY_INT_LIST_END
+        };
+        add_shader_combo(lay, "Display",
+                "Select the Metal display independently of S-Video. Monitor type and "
+                "native CRT adjustments only apply to Native CRT.",
+                "%sCRTShaderDisplay", displays, chip);
+    }
+#endif
     monitor = add_shader_combo(lay, "Monitor type",
             "Colour, or a monochrome monitor: it shows only the brightness (luma) of "
             "the picture, in the colour of its phosphor, without a phosphor mask. "
