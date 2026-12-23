@@ -1,0 +1,4 @@
+#reference "koko/Presets-4.1/monitor-Commodore_1084S.slangp"
+DO_CVBS_BLEED = "0.0"
+DO_NTSC_ARTIFACTS = "0.0"
+RESSWITCH_SYNC_SPEED = "1.0"

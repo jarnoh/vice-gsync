@@ -5,6 +5,10 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <stdint.h>
+#ifdef VICE_LIBRA
+#define LIBRA_RUNTIME_METAL
+#include <librashader.h>
+#endif
 #include "crt_shader_constants.h"
 
 typedef struct {
@@ -51,6 +55,11 @@ typedef struct {
     unsigned int crtCurrent;
     uint64_t crtSequence;
     BOOL crtActive;
+#ifdef VICE_LIBRA
+    libra_mtl_filter_chain_t kokoChain;
+    id<MTLTexture> kokoOutput;
+    BOOL kokoFailed;
+#endif
 }
 @property(readonly) unsigned int unavailable;
 - (id)initWithDevice:(id<MTLDevice>)device shaderPath:(NSString *)path error:(NSError **)error;

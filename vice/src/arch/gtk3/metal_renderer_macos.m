@@ -235,6 +235,48 @@ static double metal_now(void)
     descriptor.storageMode = MTLStorageModeShared;
     return [[device newTextureWithDescriptor:descriptor] autorelease];
 }
+#ifdef VICE_LIBRA
+static BOOL kokoError(libra_error_t error)
+{
+    if (!error) return NO;
+    libra_error_print(error);
+    libra_error_free(&error);
+    return YES;
+}
+
+/* The previous submission has completed. Keep the chain and its temporal
+   textures on this renderer, and let VICE composite the result as usual. */
+- (BOOL)drawKoko:(ViceMetalFrame)frame upload:(id<MTLTexture>)upload
+    output:(id<MTLTexture>)output command:(id<MTLCommandBuffer>)command
+{
+    const char *path = getenv("VICE_KOKO_PRESET");
+    if (!path || !*path || kokoFailed || frame.shader.hscale != 2) return NO;
+    unsigned width = lround(output.width * frame.scaleX);
+    unsigned height = lround(output.height * frame.scaleY);
+    if (width < 32 || height < 32) return NO;
+    if (!kokoChain) {
+        libra_shader_preset_t preset = NULL;
+        if (kokoError(libra_preset_create(path, &preset)) ||
+            kokoError(libra_mtl_filter_chain_create(&preset, queue, NULL, &kokoChain))) {
+            goto failed;
+        }
+        NSLog(@"VICE koko-aio loaded %s, S-Video %ux%u", path, frame.width, frame.height);
+    }
+    if (kokoOutput.width != width || kokoOutput.height != height) {
+        [kokoOutput release];
+        kokoOutput = [[self offscreenWidth:width height:height] retain];
+    }
+    if (!kokoOutput || kokoError(libra_mtl_filter_chain_frame(&kokoChain, command,
+            frame.sequence, upload, kokoOutput, NULL, NULL, NULL))) {
+        goto failed;
+    }
+    return YES;
+failed:
+    NSLog(@"VICE koko-aio failed, using native CRT");
+    kokoFailed = YES;
+    return NO;
+}
+#endif
 - (ViceMetalSubmission *)drawFrame:(ViceMetalFrame)frame texture:(id<MTLTexture>)output
     drawable:(id<CAMetalDrawable>)drawable target:(double)target
 {
@@ -250,7 +292,14 @@ static double metal_now(void)
     submission->frame.pixels = NULL;
     submission->started = started;
     submission->command = [[queue commandBuffer] retain];
-    if (frame.crt && !frame.rotate) {
+    BOOL nativeCRT = frame.crt && !frame.rotate;
+#ifdef VICE_LIBRA
+    if (nativeCRT && [self drawKoko:frame upload:upload output:output command:submission->command]) {
+        upload = kokoOutput;
+        nativeCRT = NO;
+    }
+#endif
+    if (nativeCRT) {
         [self drawCRT:frame upload:upload output:output command:submission->command];
     } else {
         crtActive = NO;
@@ -314,6 +363,10 @@ static double metal_now(void)
 {
     [inflight wait];
     [inflight release];
+#ifdef VICE_LIBRA
+    if (kokoChain) kokoError(libra_mtl_filter_chain_free(&kokoChain));
+    [kokoOutput release];
+#endif
     [rgbaPipeline release];
     [bgraPipeline release];
     [crtAfterglow release];
@@ -396,6 +449,9 @@ static BOOL metal_capture_frame(metal_context *context, ViceMetalFrame frame,
         (frame.shader.rect[3] - frame.shader.rect[1]);
     float pic_w = fminf(width, height * aspect);
     float pic_h = pic_w / aspect;
+    frame.scaleX = pic_w / width;
+    frame.scaleY = pic_h / height;
+    frame.background = 0;
     frame.shader.rect[0] = (width - pic_w) * 0.5f;
     frame.shader.rect[1] = (height - pic_h) * 0.5f;
     frame.shader.rect[2] = frame.shader.rect[0] + pic_w;
