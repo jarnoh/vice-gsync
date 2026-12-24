@@ -36,6 +36,15 @@
 
 #ifdef MACOS_COMPILE
 #include <CoreGraphics/CGDirectDisplay.h>
+#ifdef VICE_LIBRA
+#include <dlfcn.h>
+#endif
+#endif
+
+#ifdef VICE_LIBRA
+#define LIBRA_RUNTIME_OPENGL
+#include <librashader.h>
+#include "koko_presets.h"
 #endif
 
 #include "archdep.h"
@@ -235,6 +244,13 @@ static void on_widget_realized(GtkWidget *widget, gpointer data)
     context->crt_history_width = 0;
     context->crt_history_height = 0;
     context->crt_failed = false;
+#ifdef VICE_LIBRA
+    context->koko_chain = NULL;
+    context->koko_preset = 0;
+    context->koko_bezel = -1;
+    context->koko_failed = false;
+    context->koko_frame_count = 0;
+#endif
     context->capture_fbo = 0;
     context->capture_texture = 0;
     context->capture_texture_width = 0;
@@ -604,7 +620,7 @@ static void update_frame_textures(context_t *context, backbuffer_t *backbuffer)
     glBindTexture(GL_TEXTURE_2D, context->current_frame_texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, backbuffer->width);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, backbuffer->width, backbuffer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, backbuffer->pixel_data);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, backbuffer->width, backbuffer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, backbuffer->pixel_data);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -713,6 +729,13 @@ static bool crt_create(context_t *context)
 
     log_message(opengl_log, "GPU CRT shader ready");
     context->crt_failed = false;
+#ifdef VICE_LIBRA
+    context->koko_chain = NULL;
+    context->koko_preset = 0;
+    context->koko_bezel = -1;
+    context->koko_failed = false;
+    context->koko_frame_count = 0;
+#endif
     return true;
 }
 
@@ -971,6 +994,154 @@ static void crt_screen_pass(video_canvas_t *canvas, context_t *context, float sc
                          pic_w, pic_h, view_h, false);
 }
 
+#ifdef VICE_LIBRA
+static bool koko_gl_error(libra_error_t error)
+{
+    if (!error) {
+        return false;
+    }
+    libra_error_print(error);
+    libra_error_free(&error);
+    return true;
+}
+
+static const void *koko_gl_loader(const char *name)
+{
+#ifdef MACOS_COMPILE
+    return dlsym(RTLD_DEFAULT, name);
+#else
+    return (const void *)glXGetProcAddress((const GLubyte *)name);
+#endif
+}
+
+static void koko_gl_destroy(context_t *context)
+{
+    if (context->koko_chain) {
+        koko_gl_error(libra_gl_filter_chain_free(&context->koko_chain));
+        context->koko_chain = NULL;
+    }
+    context->koko_preset = 0;
+    context->koko_bezel = -1;
+    context->koko_failed = false;
+    context->koko_frame_count = 0;
+}
+
+static bool koko_gl_prepare(video_canvas_t *canvas, context_t *context)
+{
+    const char *env_path = getenv("VICE_KOKO_PRESET");
+    int display;
+    int bezel;
+
+    if (!env_path || !*env_path || context->gl_context_is_legacy
+            || canvas->videoconfig->rotate || !context->current_frame_texture
+            || context->current_frame_width == 0 || context->current_frame_height == 0) {
+        return false;
+    }
+    display = canvas->videoconfig->crt_shader_display;
+    bezel = canvas->videoconfig->crt_shader_bezel;
+    if (display <= 0) {
+        return false;
+    }
+    if (context->koko_preset != display) {
+        if (context->koko_chain) {
+            koko_gl_error(libra_gl_filter_chain_free(&context->koko_chain));
+            context->koko_chain = NULL;
+        }
+        context->koko_preset = display;
+        context->koko_bezel = -1;
+        context->koko_failed = false;
+    }
+    if (context->koko_failed) {
+        return false;
+    }
+    if (!context->koko_chain) {
+        char preset_path[4096];
+        libra_shader_preset_t preset = NULL;
+        struct filter_chain_gl_opt_t opt;
+
+        if (!vice_koko_resolve_preset_path(env_path, display, preset_path, sizeof(preset_path))) {
+            goto failed;
+        }
+        memset(&opt, 0, sizeof(opt));
+        opt.version = LIBRASHADER_CURRENT_VERSION;
+        opt.glsl_version = 330;
+#ifndef MACOS_COMPILE
+        opt.use_dsa = GLEW_VERSION_4_5 ? true : false;
+#else
+        opt.use_dsa = false;
+#endif
+        if (koko_gl_error(libra_preset_create(preset_path, &preset))
+                || koko_gl_error(libra_gl_filter_chain_create(&preset, koko_gl_loader, &opt,
+                                                              &context->koko_chain))) {
+            goto failed;
+        }
+        log_message(opengl_log, "VICE koko-aio (OpenGL) loaded %s, input %ux%u",
+                    preset_path, context->current_frame_width, context->current_frame_height);
+    }
+    if (context->koko_bezel != bezel) {
+        float on = bezel ? 1.0f : 0.0f;
+        size_t i;
+
+        for (i = 0; i < sizeof(vice_koko_artwork_params) / sizeof(vice_koko_artwork_params[0]); i++) {
+            if (koko_gl_error(libra_gl_filter_chain_set_param(&context->koko_chain,
+                                                              vice_koko_artwork_params[i], on))) {
+                goto failed;
+            }
+        }
+        if (koko_gl_error(libra_gl_filter_chain_set_param(&context->koko_chain,
+                              "DO_BG_IMAGE", (bezel && display == 1) ? 1.0f : 0.0f))) {
+            goto failed;
+        }
+        context->koko_bezel = bezel;
+    }
+    return true;
+failed:
+    log_error(opengl_log, "VICE koko-aio (OpenGL) failed for preset %d, using native CRT", display);
+    context->koko_failed = true;
+    return false;
+}
+
+static bool koko_gl_draw(context_t *context, GLuint target_fbo,
+                         unsigned int target_w, unsigned int target_h,
+                         float x, float y, float pic_w, float pic_h)
+{
+    struct libra_image_gl_t src;
+    struct libra_image_gl_t dst;
+    struct libra_viewport_t vp;
+    uint32_t vw = (uint32_t)lroundf(pic_w);
+    uint32_t vh = (uint32_t)lroundf(pic_h);
+
+    if (!context->koko_chain || vw < 32 || vh < 32) {
+        return false;
+    }
+    src.handle = context->current_frame_texture;
+    src.format = GL_RGBA8;
+    src.width  = context->current_frame_width;
+    src.height = context->current_frame_height;
+
+    dst.handle = target_fbo;
+    dst.format = GL_RGBA8;
+    dst.width  = target_w;
+    dst.height = target_h;
+
+    vp.x      = x;
+    vp.y      = y;
+    vp.width  = vw;
+    vp.height = vh;
+
+    if (koko_gl_error(libra_gl_filter_chain_frame(&context->koko_chain, context->koko_frame_count,
+                                                  src, dst, &vp, NULL, NULL))) {
+        log_error(opengl_log, "VICE koko-aio (OpenGL) frame failed, using native CRT");
+        context->koko_failed = true;
+        return false;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, target_fbo);
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, (GLsizei)target_w, (GLsizei)target_h);
+    return true;
+}
+#endif
+
 /**
  * \brief Draw the screen pass into the capture framebuffer and read it back
  *
@@ -1027,6 +1198,16 @@ static bool crt_capture(video_canvas_t *canvas, context_t *context, float aspect
         pic_h = (float)height;
         pic_w = (float)height * aspect;
     }
+#ifdef VICE_LIBRA
+    if (context->koko_chain && canvas->videoconfig->crt_shader_display > 0 && !context->koko_failed) {
+        if (!koko_gl_draw(context, context->capture_fbo, width, height,
+                          ((float)width - pic_w) * 0.5f, ((float)height - pic_h) * 0.5f,
+                          pic_w, pic_h)) {
+            crt_screen_pass_rect(canvas, context, ((float)width - pic_w) * 0.5f, ((float)height - pic_h) * 0.5f,
+                                 pic_w, pic_h, (float)height, true);
+        }
+    } else
+#endif
     crt_screen_pass_rect(canvas, context, ((float)width - pic_w) * 0.5f, ((float)height - pic_h) * 0.5f,
                          pic_w, pic_h, (float)height, true);
 
@@ -1736,6 +1917,13 @@ static void render(void *job_data, void *pool_data)
     }
 
     if (job == render_thread_shutdown) {
+#ifdef VICE_LIBRA
+        if (context->koko_chain) {
+            vice_opengl_renderer_make_current(context);
+            koko_gl_destroy(context);
+            vice_opengl_renderer_clear_current(context);
+        }
+#endif
         archdep_thread_shutdown();
         log_verbose(opengl_log, "Render thread shutdown");
         return;
@@ -1858,7 +2046,25 @@ static void render(void *job_data, void *pool_data)
 
     CANVAS_UNLOCK();
 
-    /* GPU CRT shader: the afterglow pass once per new emulated frame */
+    /* GPU CRT shader: koko-aio (if active) or native afterglow/halation passes */
+#ifdef VICE_LIBRA
+    bool koko_active = canvas->videoconfig->filter == VIDEO_FILTER_GPU
+                       && koko_gl_prepare(canvas, context);
+    if (koko_active && new_frame) {
+        context->koko_frame_count++;
+    }
+    gpu_shader = koko_active
+                 || (canvas->videoconfig->filter == VIDEO_FILTER_GPU
+                     && !canvas->videoconfig->rotate
+                     && crt_create(context)
+                     && crt_prepare_history(context));
+    if (gpu_shader && !koko_active && new_frame) {
+        crt_afterglow_pass(canvas, context);
+    }
+    if (gpu_shader && !koko_active && canvas->videoconfig->crt_shader_halation > 0) {
+        crt_glow_passes(context);
+    }
+#else
     gpu_shader = canvas->videoconfig->filter == VIDEO_FILTER_GPU
                  && !canvas->videoconfig->rotate
                  && crt_create(context)
@@ -1869,6 +2075,7 @@ static void render(void *job_data, void *pool_data)
     if (gpu_shader && canvas->videoconfig->crt_shader_halation > 0) {
         crt_glow_passes(context);
     }
+#endif
 
     vice_opengl_renderer_set_viewport(context);
 
@@ -1898,6 +2105,35 @@ draw_frame:
 
     /* Invoke the appropriate renderer */
     if (gpu_shader) {
+#ifdef VICE_LIBRA
+        if (koko_active) {
+            GLuint target_fbo = 0;
+            unsigned int target_w = context->gl_backing_layer_width;
+            unsigned int target_h = context->gl_backing_layer_height;
+            float pic_w = (float)target_w * scale_x;
+            float pic_h = (float)target_h * scale_y;
+#ifdef OPENGL_BEAM_SIM
+            if (beam_subframes) {
+                target_fbo = context->beam_fbo[context->beam_current];
+            }
+#endif
+            if (!koko_gl_draw(context, target_fbo, target_w, target_h,
+                              ((float)target_w - pic_w) * 0.5f,
+                              ((float)target_h - pic_h) * 0.5f,
+                              pic_w, pic_h)) {
+                koko_active = false;
+                if (crt_create(context) && crt_prepare_history(context)) {
+                    crt_afterglow_pass(canvas, context);
+                    if (canvas->videoconfig->crt_shader_halation > 0) {
+                        crt_glow_passes(context);
+                    }
+                    crt_screen_pass(canvas, context, scale_x, scale_y);
+                } else {
+                    modern_render(canvas, scale_x, scale_y);
+                }
+            }
+        } else
+#endif
         crt_screen_pass(canvas, context, scale_x, scale_y);
 #ifndef MACOS_COMPILE
         if (!showing_repeat)

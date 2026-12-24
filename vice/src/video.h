@@ -253,7 +253,8 @@ struct video_render_config_s {
     int crt_shader_monitor;        /* <CHIP>CRTShaderMonitor, 0 = colour, 1 = black & white, 2 = green, 3 = amber */
     int crt_shader_pal_emulation;  /* <CHIP>CRTShaderPALEmulation, 1 = VICE's PAL/NTSC emulation under the shader */
 #ifdef VICE_LIBRA
-    int crt_shader_display; /* 0 native, 1 1084S screen, 2 1084S cabinet */
+    int crt_shader_display; /* 0 native, 1..11 koko-aio 15 kHz presets */
+    int crt_shader_bezel;   /* 0 screen only, 1 monitor bezel and ambient light */
 #endif
     int crt_shader_svideo;         /* <CHIP>CRTShaderSVideo, 1 = S-Video signal emulation under the shader */
     int crt_shader_svideo_bandwidth;    /* <CHIP>CRTShaderSVideoBandwidth, filter length, 1..21 half pixels */

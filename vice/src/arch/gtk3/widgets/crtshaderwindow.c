@@ -87,6 +87,7 @@ static const char * const shader_resources[] = {
     "CRTShaderSVideoJitter",
 #ifdef VICE_LIBRA
     "CRTShaderDisplay",
+    "CRTShaderBezel",
 #endif
     NULL
 };

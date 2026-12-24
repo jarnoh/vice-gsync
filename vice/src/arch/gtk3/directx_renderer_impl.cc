@@ -41,6 +41,12 @@
 #include <dxgi1_5.h>
 #include <d3dcompiler.h>
 
+#ifdef VICE_LIBRA
+#define LIBRA_RUNTIME_D3D11
+#include <librashader.h>
+#include "koko_presets.h"
+#endif
+
 extern "C"
 {
 #include "archdep.h"
@@ -717,6 +723,20 @@ static void shader_destroy(vice_directx_renderer_context_t *context)
 {
     int i;
 
+#ifdef VICE_LIBRA
+    if (context->koko_chain) {
+        libra_error_t err = libra_d3d11_filter_chain_free(&context->koko_chain);
+        if (err) {
+            libra_error_print(err);
+            libra_error_free(&err);
+        }
+        context->koko_chain = NULL;
+    }
+    context->koko_preset = 0;
+    context->koko_bezel = -1;
+    context->koko_failed = false;
+    context->koko_frame_count = 0;
+#endif
     shader_destroy_history(context);
     for (i = 0; i < 2; i++) {
         DX_RELEASE(context->shader_frame_srv[i]);
@@ -1069,6 +1089,127 @@ static void shader_screen_pass(vice_directx_renderer_context_t *context, ID3D11R
     shader_screen_pass_size(context, target, swap_desc.Width, swap_desc.Height);
 }
 
+#ifdef VICE_LIBRA
+static bool koko_d3d11_error(libra_error_t error)
+{
+    if (!error) {
+        return false;
+    }
+    libra_error_print(error);
+    libra_error_free(&error);
+    return true;
+}
+
+static bool koko_d3d11_prepare(vice_directx_renderer_context_t *context, video_canvas_t *canvas)
+{
+    const char *env_path = getenv("VICE_KOKO_PRESET");
+    int display;
+    int bezel;
+
+    if (!env_path || !*env_path || !context->d3d_device || !context->d3d_device_context
+            || !context->shader_frame_srv[0] || canvas->videoconfig->rotate) {
+        return false;
+    }
+    display = canvas->videoconfig->crt_shader_display;
+    bezel = canvas->videoconfig->crt_shader_bezel;
+    if (display <= 0) {
+        return false;
+    }
+    if (context->koko_preset != display) {
+        if (context->koko_chain) {
+            koko_d3d11_error(libra_d3d11_filter_chain_free(&context->koko_chain));
+            context->koko_chain = NULL;
+        }
+        context->koko_preset = display;
+        context->koko_bezel = -1;
+        context->koko_failed = false;
+    }
+    if (context->koko_failed) {
+        return false;
+    }
+    if (!context->koko_chain) {
+        char preset_path[4096];
+        libra_shader_preset_t preset = NULL;
+        struct filter_chain_d3d11_opt_t opt;
+
+        if (!vice_koko_resolve_preset_path(env_path, display, preset_path, sizeof(preset_path))) {
+            goto failed;
+        }
+        memset(&opt, 0, sizeof(opt));
+        opt.version = LIBRASHADER_CURRENT_VERSION;
+        if (koko_d3d11_error(libra_preset_create(preset_path, &preset))
+                || koko_d3d11_error(libra_d3d11_filter_chain_create(&preset, context->d3d_device,
+                                                                    &opt, &context->koko_chain))) {
+            goto failed;
+        }
+        log_message(LOG_DEFAULT, "VICE koko-aio (D3D11) loaded %s, input %ux%u",
+                    preset_path, context->shader_frame_width[0], context->shader_frame_height[0]);
+    }
+    if (context->koko_bezel != bezel) {
+        float on = bezel ? 1.0f : 0.0f;
+        size_t i;
+
+        for (i = 0; i < sizeof(vice_koko_artwork_params) / sizeof(vice_koko_artwork_params[0]); i++) {
+            if (koko_d3d11_error(libra_d3d11_filter_chain_set_param(&context->koko_chain,
+                                                                    vice_koko_artwork_params[i], on))) {
+                goto failed;
+            }
+        }
+        if (koko_d3d11_error(libra_d3d11_filter_chain_set_param(&context->koko_chain,
+                                 "DO_BG_IMAGE", (bezel && display == 1) ? 1.0f : 0.0f))) {
+            goto failed;
+        }
+        context->koko_bezel = bezel;
+    }
+    return true;
+failed:
+    log_error(LOG_DEFAULT, "VICE koko-aio (D3D11) failed for preset %d, using native CRT", display);
+    context->koko_failed = true;
+    return false;
+}
+
+static bool koko_d3d11_draw(vice_directx_renderer_context_t *context, ID3D11RenderTargetView *target,
+                            float x, float y, float pic_w, float pic_h, bool clear_black)
+{
+    struct libra_viewport_t vp;
+    FLOAT bg[4];
+    uint32_t vw = (uint32_t)lroundf(pic_w);
+    uint32_t vh = (uint32_t)lroundf(pic_h);
+
+    if (!context->koko_chain || !context->shader_frame_srv[0] || !target || vw < 32 || vh < 32) {
+        return false;
+    }
+    if (clear_black) {
+        bg[0] = bg[1] = bg[2] = 0.0f;
+        bg[3] = 1.0f;
+    } else {
+        bg[0] = context->render_bg_colour.r;
+        bg[1] = context->render_bg_colour.g;
+        bg[2] = context->render_bg_colour.b;
+        bg[3] = 1.0f;
+    }
+    context->d3d_device_context->ClearRenderTargetView(target, bg);
+
+    vp.x      = x;
+    vp.y      = y;
+    vp.width  = vw;
+    vp.height = vh;
+
+    if (koko_d3d11_error(libra_d3d11_filter_chain_frame(&context->koko_chain,
+                                                        context->d3d_device_context,
+                                                        context->koko_frame_count,
+                                                        context->shader_frame_srv[0],
+                                                        target, &vp, NULL, NULL))) {
+        log_error(LOG_DEFAULT, "VICE koko-aio (D3D11) frame failed, using native CRT");
+        context->koko_failed = true;
+        shader_end_pass(context);
+        return false;
+    }
+    shader_end_pass(context);
+    return true;
+}
+#endif
+
 /** \brief Release the shader capture textures */
 static void shader_capture_destroy(vice_directx_renderer_context_t *context)
 {
@@ -1144,11 +1285,27 @@ static bool shader_capture(vice_directx_renderer_context_t *context, video_canva
         rect[2] = rect[0] + (float)height * aspect;
     }
 
+#ifdef VICE_LIBRA
+    if (context->koko_chain && canvas->videoconfig->crt_shader_display > 0 && !context->koko_failed) {
+        if (!koko_d3d11_draw(context, context->capture_rtv, rect[0], rect[1],
+                             rect[2] - rect[0], rect[3] - rect[1], true)) {
+            shader_set_constants(context, canvas, flipidx, interlaced, rect);
+            shader_screen_pass_size(context, context->capture_rtv, width, height);
+            shader_set_constants(context, canvas, flipidx, interlaced, NULL);
+        }
+    } else {
+        shader_set_constants(context, canvas, flipidx, interlaced, rect);
+        shader_screen_pass_size(context, context->capture_rtv, width, height);
+        shader_set_constants(context, canvas, flipidx, interlaced, NULL);
+    }
+    context->d3d_device_context->CopyResource(context->capture_staging, context->capture_texture);
+#else
     shader_set_constants(context, canvas, flipidx, interlaced, rect);
     shader_screen_pass_size(context, context->capture_rtv, width, height);
     context->d3d_device_context->CopyResource(context->capture_staging, context->capture_texture);
     /* the window's constants again (a repeated present draws once more) */
     shader_set_constants(context, canvas, flipidx, interlaced, NULL);
+#endif
 
     result = context->d3d_device_context->Map(context->capture_staging, 0, D3D11_MAP_READ, 0, &mapped);
     if (FAILED(result)) {
@@ -2151,7 +2308,18 @@ void vice_directx_impl_async_render(void *job_data, void *pool_data)
         }
     }
 
+#ifdef VICE_LIBRA
+    bool koko_active = false;
+#endif
     if (gpu_shader) {
+#ifdef VICE_LIBRA
+        if (shader_create_targets(context) && koko_d3d11_prepare(context, canvas)) {
+            koko_active = true;
+            if (new_frame) {
+                context->koko_frame_count++;
+            }
+        } else
+#endif
         if (shader_create_shaders(context) && shader_create_targets(context)
             && context->shader_frame_texture[0] && shader_create_history(context)) {
             shader_set_constants(context, canvas, flipidx, interlaced, NULL);
@@ -2166,12 +2334,35 @@ void vice_directx_impl_async_render(void *job_data, void *pool_data)
 
 draw_frame:
     if (gpu_shader) {
+        ID3D11RenderTargetView *target = crt_subframe_count ? context->shader_crt_source_rtv
+                                                            : context->crt_backbuffer_rtv;
         /* the GPU CRT shader draws the whole target, Direct2D isn't needed */
-        if (canvas->videoconfig->crt_shader_halation > 0) {
-            shader_glow_passes(context);
+#ifdef VICE_LIBRA
+        if (koko_active) {
+            if (!koko_d3d11_draw(context, target,
+                                 context->render_dest_rect.left,
+                                 context->render_dest_rect.top,
+                                 context->render_dest_rect.right - context->render_dest_rect.left,
+                                 context->render_dest_rect.bottom - context->render_dest_rect.top,
+                                 false)) {
+                koko_active = false;
+                if (shader_create_shaders(context) && shader_create_history(context)) {
+                    shader_set_constants(context, canvas, flipidx, interlaced, NULL);
+                    shader_afterglow_pass(context);
+                    if (canvas->videoconfig->crt_shader_halation > 0) {
+                        shader_glow_passes(context);
+                    }
+                    shader_screen_pass(context, target);
+                }
+            }
+        } else
+#endif
+        {
+            if (canvas->videoconfig->crt_shader_halation > 0) {
+                shader_glow_passes(context);
+            }
+            shader_screen_pass(context, target);
         }
-        shader_screen_pass(context, crt_subframe_count ? context->shader_crt_source_rtv
-                                                       : context->crt_backbuffer_rtv);
         if (!showing_repeat) {
             shader_capture_if_requested(context, canvas, flipidx, interlaced, true);
             if (new_frame) {

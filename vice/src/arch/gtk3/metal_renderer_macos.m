@@ -1,4 +1,7 @@
 #import "metal_renderer.h"
+#ifdef VICE_LIBRA
+#include "koko_presets.h"
+#endif
 #ifndef VICE_METAL_TEST
 #include "opengl_renderer.h"
 #endif
@@ -249,32 +252,48 @@ static BOOL kokoError(libra_error_t error)
 - (BOOL)drawKoko:(ViceMetalFrame)frame upload:(id<MTLTexture>)upload
     output:(id<MTLTexture>)output command:(id<MTLCommandBuffer>)command
 {
-    const char *path = getenv("VICE_KOKO_PRESET");
-    if (!path || !*path || kokoFailed || !frame.display) return NO;
-    unsigned width = lround(output.width * frame.scaleX);
-    unsigned height = lround(output.height * frame.scaleY);
+    const char *envPath = getenv("VICE_KOKO_PRESET");
+    if (!envPath || !*envPath || !frame.display) return NO;
+    unsigned width = (unsigned)lround(output.width * frame.scaleX);
+    unsigned height = (unsigned)lround(output.height * frame.scaleY);
     if (width < 32 || height < 32) return NO;
+    if (kokoPreset != frame.display) {
+        if (kokoChain) {
+            kokoError(libra_mtl_filter_chain_free(&kokoChain));
+            kokoChain = NULL;
+        }
+        kokoPreset = frame.display;
+        kokoBezel = -1;
+        kokoFailed = NO;
+    }
+    if (kokoFailed) return NO;
     if (!kokoChain) {
+        char presetPath[4096];
+        if (!vice_koko_resolve_preset_path(envPath, frame.display, presetPath, sizeof(presetPath))) {
+            goto failed;
+        }
         libra_shader_preset_t preset = NULL;
-        if (kokoError(libra_preset_create(path, &preset)) ||
+        if (kokoError(libra_preset_create(presetPath, &preset)) ||
             kokoError(libra_mtl_filter_chain_create(&preset, queue, NULL, &kokoChain))) {
             goto failed;
         }
-        NSLog(@"VICE koko-aio loaded %s, input %ux%u", path, frame.width, frame.height);
+        NSLog(@"VICE koko-aio loaded %s, input %ux%u", presetPath, frame.width, frame.height);
     }
-    if (kokoDisplay != frame.display) {
-        /* The 1084S preset shrinks the tube to fit the cabinet. Disable
+    if (kokoBezel != frame.bezel) {
+        /* Presets shrink the tube to fit the cabinet when bezel is on. Disable
            that transform with the artwork so the tube fills the viewport. */
-        static const char *const artwork[] = {
-            "DO_GLOBAL_SHZO", "DO_BEZEL", "DO_BG_IMAGE", "DO_AMBILIGHT", "DO_SPOT"
-        };
-        for (size_t i = 0; i < sizeof(artwork) / sizeof(artwork[0]); i++) {
-            if (kokoError(libra_mtl_filter_chain_set_param(&kokoChain,
-                    artwork[i], frame.display == 2 ? 1.0f : 0.0f))) {
+        float on = frame.bezel ? 1.0f : 0.0f;
+        for (size_t i = 0; i < sizeof(vice_koko_artwork_params) / sizeof(vice_koko_artwork_params[0]); i++) {
+            if (kokoError(libra_mtl_filter_chain_set_param(&kokoChain, vice_koko_artwork_params[i], on))) {
                 goto failed;
             }
         }
-        kokoDisplay = frame.display;
+        /* Only the 1084S preset ships a room/wall background image. */
+        if (kokoError(libra_mtl_filter_chain_set_param(&kokoChain,
+                "DO_BG_IMAGE", (frame.bezel && frame.display == 1) ? 1.0f : 0.0f))) {
+            goto failed;
+        }
+        kokoBezel = frame.bezel;
     }
     if (kokoOutput.width != width || kokoOutput.height != height) {
         [kokoOutput release];
@@ -286,7 +305,7 @@ static BOOL kokoError(libra_error_t error)
     }
     return YES;
 failed:
-    NSLog(@"VICE koko-aio failed, using native CRT");
+    NSLog(@"VICE koko-aio failed for preset %d, using native CRT", frame.display);
     kokoFailed = YES;
     return NO;
 }
@@ -647,6 +666,7 @@ static void metal_worker(void *job_data, void *pool_data)
             p->vignette = config->crt_shader_vignette * 0.01f;
 #ifdef VICE_LIBRA
             frame.display = config->crt_shader_display;
+            frame.bezel = config->crt_shader_bezel;
 #endif
             p->hscale = buffer->hscale;
             p->convergence = p->mono ? 0 : config->crt_shader_convergence * 0.01f;

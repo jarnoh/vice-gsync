@@ -823,10 +823,16 @@ static int set_crt_shader_svideo_chroma_noise(int val, void *canvas)
 #ifdef VICE_LIBRA
 static int set_crt_shader_display(int val, void *canvas)
 {
-    if (val < 0 || val > 2) {
+    if (val < 0 || val > 11) {
         return -1;
     }
     ((video_canvas_t *)canvas)->videoconfig->crt_shader_display = val;
+    return 0;
+}
+
+static int set_crt_shader_bezel(int val, void *canvas)
+{
+    ((video_canvas_t *)canvas)->videoconfig->crt_shader_bezel = val ? 1 : 0;
     return 0;
 }
 #endif
@@ -883,6 +889,7 @@ static const char * const vname_chip_gloptions_int[] = {
     "CRTShaderSVideoJitter",
 #ifdef VICE_LIBRA
     "CRTShaderDisplay",
+    "CRTShaderBezel",
 #endif
     NULL };
 
@@ -937,6 +944,7 @@ static resource_int_t resources_chip_gloptions_int[] =
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_svideo_jitter, NULL },
 #ifdef VICE_LIBRA
     { NULL, 1                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_display, NULL },
+    { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_bezel, NULL },
 #endif
     RESOURCE_INT_LIST_END
 };
@@ -1608,6 +1616,7 @@ int video_resources_chip_init(const char *chipname,
         resources_chip_gloptions_int[38].value_ptr = &((*canvas)->videoconfig->crt_shader_svideo_jitter);
 #ifdef VICE_LIBRA
         resources_chip_gloptions_int[39].value_ptr = &((*canvas)->videoconfig->crt_shader_display);
+        resources_chip_gloptions_int[40].value_ptr = &((*canvas)->videoconfig->crt_shader_bezel);
 #endif
 
         /* beam simulation persistence/decay: the fork's VIC-II defaults */

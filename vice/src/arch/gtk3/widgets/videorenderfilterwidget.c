@@ -355,26 +355,64 @@ static void update_sensitivity(GtkWidget *grid)
 {
     GtkWidget *monitor = g_object_get_data(G_OBJECT(grid), "MonitorCombo");
     GtkWidget *mask_type = g_object_get_data(G_OBJECT(grid), "MaskTypeCombo");
+    GtkWidget *curved = g_object_get_data(G_OBJECT(grid), "CurvedCheck");
+    GPtrArray *native_controls = g_object_get_data(G_OBJECT(grid), "NativeControls");
+    GPtrArray *curved_controls = g_object_get_data(G_OBJECT(grid), "CurvedControls");
     GPtrArray *mask_controls = g_object_get_data(G_OBJECT(grid), "MaskControls");
     GPtrArray *colour_controls = g_object_get_data(G_OBJECT(grid), "ColourControls");
+    gboolean native = TRUE;
     gboolean colour;
+    gboolean curved_on;
     gboolean mask_on;
     guint i;
 
-    if (monitor == NULL || mask_type == NULL || mask_controls == NULL || colour_controls == NULL) {
+    if (monitor == NULL || mask_type == NULL || curved == NULL || native_controls == NULL
+            || curved_controls == NULL || mask_controls == NULL || colour_controls == NULL) {
         return;     /* still being built */
     }
+#ifdef VICE_LIBRA
+    {
+        GtkWidget *display = g_object_get_data(G_OBJECT(grid), "DisplayCombo");
+        GtkWidget *bezel = g_object_get_data(G_OBJECT(grid), "BezelCheck");
+        if (display != NULL) {
+            native = gtk_combo_box_get_active(GTK_COMBO_BOX(display)) <= 0;
+        }
+        if (bezel != NULL) {
+            gtk_widget_set_sensitive(bezel, !native);
+        }
+    }
+#endif
     colour = gtk_combo_box_get_active(GTK_COMBO_BOX(monitor)) <= 0;
+    curved_on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(curved));
     mask_on = gtk_combo_box_get_active(GTK_COMBO_BOX(mask_type)) > 0;
 
-    set_row_sensitive(mask_type, colour);
+    for (i = 0; i < native_controls->len; i++) {
+        set_row_sensitive(g_ptr_array_index(native_controls, i), native);
+    }
+    for (i = 0; i < curved_controls->len; i++) {
+        set_row_sensitive(g_ptr_array_index(curved_controls, i), native && curved_on);
+    }
+    set_row_sensitive(mask_type, native && colour);
     for (i = 0; i < mask_controls->len; i++) {
-        set_row_sensitive(g_ptr_array_index(mask_controls, i), colour && mask_on);
+        set_row_sensitive(g_ptr_array_index(mask_controls, i), native && colour && mask_on);
     }
     for (i = 0; i < colour_controls->len; i++) {
-        set_row_sensitive(g_ptr_array_index(colour_controls, i), colour);
+        set_row_sensitive(g_ptr_array_index(colour_controls, i), native && colour);
     }
 }
+
+
+#ifdef VICE_LIBRA
+/** \brief  Handler for the 'changed' event of the display preset combo box
+ *
+ * \param[in]   combo   combo box
+ * \param[in]   grid    controls grid
+ */
+static void on_display_changed(GtkWidget *combo, gpointer grid)
+{
+    update_sensitivity(GTK_WIDGET(grid));
+}
+#endif
 
 
 /** \brief  Handler for the 'changed' event of the phosphor mask type combo box
@@ -412,12 +450,11 @@ static void on_monitor_changed(GtkWidget *combo, gpointer grid)
  * The curvature strength only matters while the screen is curved.
  *
  * \param[in]   check   check button
- * \param[in]   scale   curvature slider
+ * \param[in]   grid    controls grid
  */
-static void on_curved_toggled(GtkWidget *check, gpointer scale)
+static void on_curved_toggled(GtkWidget *check, gpointer grid)
 {
-    set_row_sensitive(GTK_WIDGET(scale),
-                      gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check)));
+    update_sensitivity(GTK_WIDGET(grid));
 }
 
 
@@ -513,6 +550,8 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
     GtkWidget *monitor;
     GtkWidget *mask_type;
     GtkWidget *afterglow;
+    GPtrArray *native_controls = g_ptr_array_new();
+    GPtrArray *curved_controls = g_ptr_array_new();
     GPtrArray *mask_controls;
     GPtrArray *colour_controls;
 
@@ -520,15 +559,40 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
     const char *preset = g_getenv("VICE_KOKO_PRESET");
     if (preset && *preset) {
         static const vice_gtk3_combo_entry_int_t displays[] = {
-            { "Native CRT", 0 },
-            { "1084S — screen only", 1 },
-            { "1084S — monitor and wall", 2 },
+            { "Native CRT",                         0 },
+            { "Commodore 1084S",                    1 },
+            { "Balanced 15 kHz monitor",            2 },
+            { "Slot mask (TVL 410)",                3 },
+            { "Slot mask (TVL 500, 1080p)",         4 },
+            { "CRT Regale (slot mask)",             5 },
+            { "Aperture grille (Trinitron / PVM)",  6 },
+            { "Aperture grille TV",                 7 },
+            { "Shadow mask (dot triad)",            8 },
+            { "Shadow mask (Lottes)",               9 },
+            { "Consumer PAL TV",                   10 },
+            { "Consumer slot mask TV",             11 },
             VICE_GTK3_COMBO_ENTRY_INT_LIST_END
         };
-        add_shader_combo(lay, "Display",
-                "Select the Metal display independently of S-Video. Monitor type and "
-                "native CRT adjustments only apply to Native CRT.",
+        GtkWidget *display;
+        GtkWidget *bezel;
+
+        display = add_shader_combo(lay, "Display",
+                "Select the CRT display independently of S-Video. Native CRT "
+                "tube adjustments below are greyed out while a koko-aio monitor "
+                "preset is active.",
                 "%sCRTShaderDisplay", displays, chip);
+        g_object_set_data(G_OBJECT(lay->grid), "DisplayCombo", display);
+        g_signal_connect(display, "changed", G_CALLBACK(on_display_changed), lay->grid);
+
+        bezel = vice_gtk3_resource_check_button_new_sprintf("%sCRTShaderBezel",
+                "Show monitor bezel and ambient light", chip);
+        gtk_widget_set_tooltip_text(bezel,
+                "Show the monitor cabinet bezel and screen-driven ambient lighting "
+                "for koko-aio presets (including the room backdrop on 1084S). "
+                "Untick for a full-viewport screen.");
+        gtk_grid_attach(GTK_GRID(lay->grid), bezel, 0, lay->row, 2, 1);
+        lay->row++;
+        g_object_set_data(G_OBJECT(lay->grid), "BezelCheck", bezel);
     }
 #endif
     monitor = add_shader_combo(lay, "Monitor type",
@@ -537,6 +601,7 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
             "Choosing a type also sets the phosphor afterglow typical of it (white "
             "15 ms, green 40 ms, amber 60 ms).",
             "%sCRTShaderMonitor", monitor_types, chip);
+    g_ptr_array_add(native_controls, monitor);
 
     /* VICE's own CRT emulation under the shader (every chip has some) */
     {
@@ -570,12 +635,14 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
             "the curvature strength below is kept for when you turn it back on.");
     gtk_grid_attach(GTK_GRID(lay->grid), curved, 0, lay->row, 2, 1);
     lay->row++;
+    g_ptr_array_add(native_controls, curved);
+    g_object_set_data(G_OBJECT(lay->grid), "CurvedCheck", curved);
+    g_signal_connect(curved, "toggled", G_CALLBACK(on_curved_toggled), lay->grid);
 
     curvature = add_shader_slider(lay, "Screen curvature (%)",
                                   "How much the picture bulges like a CRT tube. 0 = flat.",
                                   "%sCRTShaderCurvature", chip);
-    g_signal_connect(curved, "toggled", G_CALLBACK(on_curved_toggled), curvature);
-    on_curved_toggled(curved, curvature);
+    g_ptr_array_add(curved_controls, curvature);
 
     edge_bow = add_shader_slider(lay, "Edge bow (%)",
                                  "Bends the edge of the picture further than the picture itself: "
@@ -584,24 +651,23 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
                                  "and trim a little of the picture. 0 = the edge follows the "
                                  "picture's curvature.",
                                  "%sCRTShaderEdgeBow", chip);
-    g_signal_connect(curved, "toggled", G_CALLBACK(on_curved_toggled), edge_bow);
-    on_curved_toggled(curved, edge_bow);
+    g_ptr_array_add(curved_controls, edge_bow);
 
-    add_shader_slider(lay, "Rounded corners (%)",
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Rounded corners (%)",
                       "Size of the rounded picture corners. 0 = square.",
-                      "%sCRTShaderCorner", chip);
-    add_shader_slider(lay, "Scanlines (%)",
+                      "%sCRTShaderCorner", chip));
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Scanlines (%)",
                       "Darkness of the gaps between the lines. The lines are drawn as beams: "
                       "bright lines are wider than dark ones. 0 = no scanlines.",
-                      "%sCRTShaderScanlines", chip);
-    add_shader_slider(lay, "Line thickness (%)",
+                      "%sCRTShaderScanlines", chip));
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Line thickness (%)",
                       "Height of the scanline beam. Low = thin sharp lines with wide dark gaps "
                       "(like a sharp monitor), high = thick soft lines (like a TV).",
-                      "%sCRTShaderBeamWidth", chip);
-    add_shader_slider(lay, "Bright line widening (%)",
+                      "%sCRTShaderBeamWidth", chip));
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Bright line widening (%)",
                       "How much brighter lines grow taller than dark ones, so bright areas "
                       "close the gaps like on a real tube. 0 = all lines the same height.",
-                      "%sCRTShaderBeamGrow", chip);
+                      "%sCRTShaderBeamGrow", chip));
 
     mask_type = add_shader_combo(lay, "Phosphor mask",
             "The pattern of red, green and blue phosphors on the tube, drawn in screen "
@@ -638,14 +704,14 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
                            (GDestroyNotify)g_ptr_array_unref);
     g_signal_connect(mask_type, "changed", G_CALLBACK(on_mask_type_changed), lay->grid);
 
-    add_shader_slider(lay, "Halation (%)",
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Halation (%)",
             "A wide soft glow around bright areas, from light scattered in the thick "
             "tube glass. It also softens the scanlines and the mask: above about 30 % "
             "they start to wash out. 0 = none.",
-            "%sCRTShaderHalation", chip);
-    add_shader_slider(lay, "Vignette (%)",
+            "%sCRTShaderHalation", chip));
+    g_ptr_array_add(native_controls, add_shader_slider(lay, "Vignette (%)",
             "Darker edges and corners, like the brightness falloff of a tube. 0 = none.",
-            "%sCRTShaderVignette", chip);
+            "%sCRTShaderVignette", chip));
     /* colour monitor only, greyed for a monochrome one */
     colour_controls = g_ptr_array_new();
     g_ptr_array_add(colour_controls, add_shader_slider(lay, "Convergence error (%)",
@@ -657,11 +723,16 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
             "How long the phosphor keeps glowing after a frame, so moving "
             "objects leave a short fading trail. 0 = none, 10-30 = typical TV.",
             "%sCRTShaderAfterglow", chip);
+    g_ptr_array_add(native_controls, afterglow);
     g_ptr_array_add(colour_controls, add_shader_slider(lay, "Afterglow colour (%)",
             "Real phosphors fade at different speeds: blue first, red last, so moving "
             "bright objects leave a warm trail. 100 = green and blue fade in 65 % and "
             "30 % of the time. 0 = all colours fade alike.",
             "%sCRTShaderAfterglowColour", chip));
+    g_object_set_data_full(G_OBJECT(lay->grid), "NativeControls", native_controls,
+                           (GDestroyNotify)g_ptr_array_unref);
+    g_object_set_data_full(G_OBJECT(lay->grid), "CurvedControls", curved_controls,
+                           (GDestroyNotify)g_ptr_array_unref);
     g_object_set_data_full(G_OBJECT(lay->grid), "ColourControls", colour_controls,
                            (GDestroyNotify)g_ptr_array_unref);
 

@@ -1,13 +1,30 @@
-# Commodore 1084S on Apple Silicon
+# koko-aio 15 kHz CRT presets (Metal, OpenGL, DirectX 11)
 
 Build with the usual GTK3 VICE dependencies, Git, curl and unzip. Run from
-the repository root. The build downloads librashader 0.12.0 and a pinned
-koko-aio checkout into vice/out/koko. Keep that directory intact. The
-preset resolves artwork and shader includes relative to it.
+the repository root. The build downloads librashader 0.12.0 (or compiles it
+with Cargo on Linux) and a pinned koko-aio checkout into `vice/out/koko`.
+Keep that directory intact: the presets resolve artwork and shader includes
+relative to it.
+
+### macOS (Apple Silicon, Metal)
 
 ```sh
 tools/build-koko-macos.sh
 tools/run-koko-macos.sh
+```
+
+### Linux (OpenGL 3.3+ / 4.5+ DSA)
+
+```sh
+tools/build-koko-linux.sh
+tools/run-koko-linux.sh
+```
+
+### Windows (MSYS2 / MinGW64, DirectX 11)
+
+```sh
+tools/build-koko-windows.sh
+tools/run-koko-windows.sh
 ```
 
 On this development Mac the working toolchain uses the following environment
@@ -26,21 +43,35 @@ resizing or taking a capture. VICE composites the result into its normal
 viewport. The monitor artwork is inside that viewport.
 
 In GPU CRT shader controls, **Display** selects the renderer independently
-of **S-Video signal**. The C64 resource is `VICIICRTShaderDisplay`.
+of **S-Video signal** (`VICIICRTShaderDisplay`), and **Show monitor bezel
+and ambient light** (`VICIICRTShaderBezel`, off by default) toggles the
+cabinet bezel, ambient glow, and 1084S room backdrop.
 
 - 0 selects Native CRT.
-- 1 selects 1084S screen only (default), with the tube filling the viewport.
-- 2 selects 1084S monitor and wall, including the bezel and ambient light.
+- 1 selects Commodore 1084S (default).
+- 2 selects Balanced 15 kHz monitor.
+- 3 selects Slot mask (TVL 410).
+- 4 selects Slot mask (TVL 500, 1080p).
+- 5 selects CRT Regale (slot mask).
+- 6 selects Aperture grille (Trinitron / PVM).
+- 7 selects Aperture grille TV.
+- 8 selects Shadow mask (dot triad).
+- 9 selects Shadow mask (Lottes).
+- 10 selects Consumer PAL TV.
+- 11 selects Consumer slot mask TV.
 
-Turning off S-Video keeps the chosen display and uses the ordinary VICE
-input at one sample per pixel. The launcher enables S-Video on each start.
-Pass `+VICIIcrtshadersvideo` to start with it off.
+While a koko-aio preset is selected, the native CRT tube adjustments are
+greyed out in the GUI. Signal controls (`VICE's CRT emulation underneath`,
+**S-Video signal**, and its sliders) stay enabled and feed the selected
+monitor preset. Turning off S-Video keeps the chosen display and uses the
+ordinary VICE input at one sample per pixel. The launcher enables S-Video
+on each start. Pass `+VICIIcrtshadersvideo` to start with it off.
 
-The native shader controls have no effect on koko's display stage. S-Video
-controls still apply. Launch vice/out/koko/x64sc without VICE_KOKO_PRESET
-for the native renderer. Rotation and non-Metal
-backends follow the existing paths. A preset load or encoding error falls
-back to the native CRT for the rest of the renderer's lifetime.
+The native shader controls have no effect on koko's display stage and are
+greyed out while a koko preset is active. S-Video controls still apply.
+Launch `vice/out/koko/x64sc` without `VICE_KOKO_PRESET` for the native
+renderer only. Rotation follows the existing path. A preset load or
+encoding error falls back to the native CRT for that preset.
 
 To check the C64 startup screen, run the following in a graphical session.
 

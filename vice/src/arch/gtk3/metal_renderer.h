@@ -25,6 +25,7 @@ typedef struct {
     char kind;
 #ifdef VICE_LIBRA
     int display;
+    int bezel;
 #endif
     int crt;
     int field;
@@ -61,7 +62,8 @@ typedef struct {
 #ifdef VICE_LIBRA
     libra_mtl_filter_chain_t kokoChain;
     id<MTLTexture> kokoOutput;
-    int kokoDisplay;
+    int kokoPreset;
+    int kokoBezel;
     BOOL kokoFailed;
 #endif
 }

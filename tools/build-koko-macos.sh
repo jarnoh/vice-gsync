@@ -22,7 +22,7 @@ if [[ ! -d koko ]]; then
     git -C koko checkout -q --detach FETCH_HEAD
 fi
 [[ $(git -C koko rev-parse HEAD) == "$revision" ]] || { echo 'Unexpected koko-aio revision' >&2; exit 1; }
-cp "$root/tools/vice-1084s.slangp" 1084.slangp
+"$root/tools/write-koko-presets.sh" "$deps"
 cd "$build"
 if [[ ! -f Makefile ]]; then
     ../../configure --enable-gtk3ui --with-fastsid CPPFLAGS="-I$deps -DVICE_LIBRA"

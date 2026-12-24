@@ -215,6 +215,15 @@ typedef struct vice_opengl_renderer_context_s {
     /** \brief the shaders could not be created, don't try again */
     bool crt_failed;
 
+#ifdef VICE_LIBRA
+    /** \brief librashader OpenGL filter chain (koko-aio presets) */
+    struct _filter_chain_gl *koko_chain;
+    int koko_preset;
+    int koko_bezel;
+    bool koko_failed;
+    size_t koko_frame_count;
+#endif
+
     /*
      * GPU shader capture (screenshots, videos): another thread asks for it
      * (capture_state = 1), the render thread draws the screen pass once more
