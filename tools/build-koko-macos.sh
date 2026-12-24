@@ -25,7 +25,7 @@ fi
 "$root/tools/write-koko-presets.sh" "$deps"
 cd "$build"
 if [[ ! -f Makefile ]]; then
-    ../../configure --enable-gtk3ui --with-fastsid CPPFLAGS="-I$deps -DVICE_LIBRA"
+    ../../configure --enable-gtk3ui --with-fastsid --enable-koko CPPFLAGS="-I$deps"
 fi
 # Keep the static archive out of recursive library builds (especially reSIDfp).
 if ! grep -q '^LIBS += .*librashader.a' src/Makefile; then

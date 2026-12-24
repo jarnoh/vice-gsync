@@ -1,6 +1,10 @@
 #ifndef VICE_METAL_RENDERER_H
 #define VICE_METAL_RENDERER_H
 
+#ifndef VICE_METAL_TEST
+#include "vice.h"
+#endif
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>

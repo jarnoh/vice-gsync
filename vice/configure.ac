@@ -158,6 +158,7 @@ dnl If enabled, tries to install XDG .desktop files for running the binaries
 dnl from a desktop menu. Only supported for Unix with the exception of MacOS.
 dnl Gtk3 only.
 VICE_ARG_ENABLE_LIST(desktop-files,         [  --enable-desktop-files  enable installation of XDG desktop files (GTK3 UI only)])
+VICE_ARG_ENABLE_LIST(koko,                  [  --disable-koko          disable koko-aio / librashader CRT shader support [[default=yes]]])
 VICE_ARG_ENABLE_LIST(hidmgr,                [  --disable-hidmgr        disable IOHIDManager joystick support on Mac])
 
 dnl
@@ -508,6 +509,7 @@ HAVE_CAPABILITIES_SUPPORT="no "
 HAVE_LIBCURL_SUPPORT="no "
 HAVE_LINUX_EVDEV_SUPPORT="no "
 HAVE_EXPERIMENTAL_DEVICES_SUPPORT="no "
+HAVE_KOKO_SUPPORT="no "
 
 dnl Why do we have this?
 AM_CONDITIONAL(DUMMY_COMPILE, false)
@@ -2311,6 +2313,19 @@ if test x"$with_libcurl" != "xno"; then
   AC_DEFINE(HAVE_LIBCURL, , [libcurl support])
 fi
 
+dnl ----- koko-aio / librashader CRT shader support -----
+if test x"$enable_koko" != "xno" -a x"$enable_gtk3ui" = "xyes"; then
+  AC_CHECK_HEADER([librashader.h], [have_librashader_h=yes], [have_librashader_h=no])
+  if test x"$have_librashader_h" = "xyes"; then
+    HAVE_KOKO_SUPPORT="yes"
+    AC_DEFINE(VICE_LIBRA, 1, [Enable koko-aio / librashader CRT shader support.])
+  elif test x"$enable_koko" = "xyes"; then
+    AC_MSG_ERROR([koko-aio support requested (--enable-koko), but librashader.h was not found. Pass CPPFLAGS="-I/path/to/librashader" or use --disable-koko.])
+  else
+    HAVE_KOKO_SUPPORT="no  (librashader.h not found)"
+  fi
+fi
+
 dnl ----- Netplay Support -----
 NETPLAY_LIBS=
 old_LIBS="$LIBS"
@@ -3983,6 +3998,7 @@ echo "Build old x64 emulator        : $X64_INCLUDED (--enable/--disable-x64)"
 echo "Install XDG .desktop files    : $USE_DESKTOP_FILES"
 echo "icotool for Windows found     : $ICOTOOL"
 echo "Experimental devices emulation: $HAVE_EXPERIMENTAL_DEVICES_SUPPORT (--enable-experimental-devices)"
+echo "koko-aio / librashader support: $HAVE_KOKO_SUPPORT (--enable/--disable-koko)"
 
 echo ""
 echo "User CPPFLAGS:  $CPPFLAGS"

@@ -26,7 +26,7 @@ fi
 
 cd "$build"
 if [[ ! -f Makefile ]]; then
-    ../../configure --enable-gtk3ui --with-fastsid CPPFLAGS="-I$deps -DVICE_LIBRA"
+    ../../configure --enable-gtk3ui --with-fastsid --enable-koko CPPFLAGS="-I$deps"
 fi
 if ! grep -q '^LIBS += .*librashader' src/Makefile; then
     if [[ -f "$deps/librashader.dll.lib" ]]; then

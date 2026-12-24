@@ -1,10 +1,12 @@
 # koko-aio 15 kHz CRT presets (Metal, OpenGL, DirectX 11)
 
 Build with the usual GTK3 VICE dependencies, Git, curl and unzip. Run from
-the repository root. The build downloads librashader 0.12.0 (or compiles it
-with Cargo on Linux) and a pinned koko-aio checkout into `vice/out/koko`.
-Keep that directory intact: the presets resolve artwork and shader includes
-relative to it.
+the repository root. `configure` enables koko-aio / librashader support by
+default whenever `librashader.h` is found (`--enable-koko` / `--disable-koko`).
+The build scripts download librashader 0.12.0 (or compile it with Cargo on
+Linux) and a pinned koko-aio checkout into `vice/out/koko`. Keep that
+directory intact: the presets resolve artwork and shader includes relative
+to it.
 
 ### macOS (Apple Silicon, Metal)
 
