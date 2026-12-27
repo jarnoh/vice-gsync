@@ -344,12 +344,17 @@ static NSString *const metalBeamShaderSource = @
     "    o.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);\n"
     "    return o;\n"
     "}\n"
+    "static float3 srgb_to_linear(float3 c) {\n"
+    "    c = clamp(c, 0.0, 1.0);\n"
+    "    return select(pow((c + 0.055) / 1.055, float3(2.4)), c / 12.92, c <= 0.04045);\n"
+    "}\n"
     "static float3 emitted(float3 t, float3 a, float3 h, float decay) {\n"
     "    return a * (min(t, h) + decay * (1.0 - exp(-max(t - h, 0.0) / decay)));\n"
     "}\n"
     "static float3 pulse(float3 c, float since, constant BeamConstants &u) {\n"
-    "    float3 energy = pow(clamp(c, 0.0, 1.0), float3(u.gamma)) * u.subframes;\n"
     "    float peak = max(u.headroom, 1.0);\n"
+    "    float boost = u.linear_out > 0.5 ? min(peak, 2.5) : 1.0;\n"
+    "    float3 energy = srgb_to_linear(c) * boost * u.subframes;\n"
     "    float3 h = float3(u.persistence);\n"
     "    float3 full = emitted(float3(u.subframes), float3(peak), h, u.decay);\n"
     "    float3 a = clamp(energy / max(full, float3(1e-6)), 0.0, peak);\n"
@@ -373,7 +378,7 @@ static NSString *const metalBeamShaderSource = @
     "    float4 c = source.read(xy);\n"
     "    if (in.position.x < u.rect.x || in.position.x >= u.rect.z\n"
     "        || in.position.y < u.rect.y || in.position.y >= u.rect.w) {\n"
-    "        if (u.linear_out > 0.5) return float4(pow(clamp(c.rgb, 0.0, 1.0), float3(u.gamma)), 1.0);\n"
+    "        if (u.linear_out > 0.5) return float4(srgb_to_linear(c.rgb), 1.0);\n"
     "        return c;\n"
     "    }\n"
     "    float3 p = u.have_previous > 0.5 ? previous.read(xy).rgb : c.rgb;\n"
@@ -386,8 +391,8 @@ static NSString *const metalBeamShaderSource = @
     "                                 constant BeamConstants &u [[buffer(0)]],\n"
     "                                 texture2d<float> source [[texture(0)]]) {\n"
     "    float4 c = source.read(uint2(in.position.xy));\n"
-    "    float3 lin = pow(clamp(c.rgb, 0.0, 1.0), float3(u.gamma));\n"
-    "    float boost = min(max(u.headroom, 1.0), 1.8);\n"
+    "    float3 lin = srgb_to_linear(c.rgb);\n"
+    "    float boost = min(max(u.headroom, 1.0), 3.0);\n"
     "    return float4(lin * boost, 1.0);\n"
     "}\n";
 
@@ -902,10 +907,21 @@ static void metal_worker(void *job_data, void *pool_data)
         }
         float headroom = 1.0f;
         if (use_hdr) {
-            NSScreen *scr = [NSScreen mainScreen];
-            if (scr) {
-                headroom = (float)fmax(1.0, scr.maximumExtendedDynamicRangeColorComponentValue);
+            __block float detected = 1.0f;
+            if ([NSThread isMainThread]) {
+                NSScreen *scr = context->view.window.screen ?: [NSScreen mainScreen];
+                if (scr) {
+                    detected = (float)fmax(1.0, scr.maximumExtendedDynamicRangeColorComponentValue);
+                }
+            } else {
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    NSScreen *scr = context->view.window.screen ?: [NSScreen mainScreen];
+                    if (scr) {
+                        detected = (float)fmax(1.0, scr.maximumExtendedDynamicRangeColorComponentValue);
+                    }
+                });
             }
+            headroom = detected;
         }
         if (beam_subframes >= 2 && [context->renderer prepareBeamWidth:dw height:dh]) {
             if (layer.maximumDrawableCount != 3) {
