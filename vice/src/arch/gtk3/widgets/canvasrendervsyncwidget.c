@@ -71,7 +71,7 @@ static const vice_gtk3_radiogroup_entry_t doubling_modes[] = {
 };
 #endif
 
-#if !defined(WINDOWS_COMPILE) && !defined(MACOS_COMPILE)
+#ifndef WINDOWS_COMPILE
 static const vice_gtk3_radiogroup_entry_t beam_when_modes[] = {
     { "Always", 0 },
     { "Only in fullscreen", 1 },
@@ -125,8 +125,7 @@ GtkWidget *canvas_render_vsync_widget_create(const char *chip)
     }
 #endif
 
-#ifndef MACOS_COMPILE
-    /* the DirectX and the X11 OpenGL renderers implement this so far */
+    /* DirectX, X11 OpenGL, and macOS Metal implement CRT beam simulation */
     {
         GtkWidget *beam_widget;
         GtkWidget *persist_label;
@@ -196,7 +195,6 @@ GtkWidget *canvas_render_vsync_widget_create(const char *chip)
                 "0 = no afterglow; higher values soften the flicker but leave a trail behind moving objects.");
         gtk_grid_attach(GTK_GRID(grid), decay_widget, 0, row++, 1, 1);
     }
-#endif
 
     gtk_widget_show_all(grid);
     return grid;
