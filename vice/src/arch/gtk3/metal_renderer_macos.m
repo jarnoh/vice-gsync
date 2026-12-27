@@ -254,8 +254,11 @@ static BOOL kokoError(libra_error_t error)
 {
     const char *envPath = getenv("VICE_KOKO_PRESET");
     if (!envPath || !*envPath || !frame.display) return NO;
-    unsigned width = (unsigned)lround(output.width * frame.scaleX);
-    unsigned height = (unsigned)lround(output.height * frame.scaleY);
+    /* Whole-pixel margins, equal on both sides: a picture of odd width centred
+       in an even drawable (or the reverse) would sit half a pixel off, and the
+       nearest sampling would drop and double columns of the phosphor mask. */
+    unsigned width = (unsigned)(output.width - 2 * lround(output.width * (1 - frame.scaleX) * 0.5));
+    unsigned height = (unsigned)(output.height - 2 * lround(output.height * (1 - frame.scaleY) * 0.5));
     if (width < 32 || height < 32) return NO;
     if (kokoPreset != frame.display) {
         if (kokoChain) {
@@ -330,6 +333,9 @@ failed:
     if (nativeCRT && [self drawKoko:frame upload:upload output:output command:submission->command]) {
         upload = kokoOutput;
         nativeCRT = NO;
+        /* composite exactly one texel per pixel */
+        frame.scaleX = (float)kokoOutput.width / output.width;
+        frame.scaleY = (float)kokoOutput.height / output.height;
     }
 #endif
     if (nativeCRT) {
