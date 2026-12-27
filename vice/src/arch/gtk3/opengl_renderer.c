@@ -361,6 +361,12 @@ static void on_top_level_widget_resized(GtkWidget *top_level_widget, GtkAllocati
 
 /******/
 
+/** \brief  Samples per emulated pixel across in the current frame (1 before the first) */
+static int frame_hscale(const context_t *context)
+{
+    return context->hscale > 1 ? context->hscale : 1;
+}
+
 /** \brief The emulated screen size or aspect ratio has changed */
 static void vice_opengl_update_context(video_canvas_t *canvas, unsigned int width, unsigned int height)
 {
@@ -373,6 +379,7 @@ static void vice_opengl_update_context(video_canvas_t *canvas, unsigned int widt
     context->emulated_width_next = width;
     context->emulated_height_next = height;
     context->pixel_aspect_ratio_next = canvas->geometry->pixel_aspect_ratio;
+    context->hscale_next = video_half_pixel_scale(canvas->videoconfig);
 
     CANVAS_UNLOCK();
 }
@@ -408,6 +415,7 @@ static void vice_opengl_refresh_rect(video_canvas_t *canvas,
     backbuffer->width = context->emulated_width_next;
     backbuffer->height = context->emulated_height_next;
     backbuffer->pixel_aspect_ratio = context->pixel_aspect_ratio_next;
+    backbuffer->hscale = context->hscale_next;
     backbuffer->interlaced = canvas->videoconfig->interlaced;
     backbuffer->interlace_field = canvas->videoconfig->interlace_field;
     backbuffer->frame_tag = screenshot_frame_counter();
@@ -503,13 +511,18 @@ static void macos_set_host_mouse_visibility(GtkWindow *gtk_window)
 static void vice_opengl_on_ui_frame_clock(GdkFrameClock *clock, video_canvas_t *canvas)
 {
     context_t *context = canvas->renderer_context;
+    unsigned int min_width;
+    unsigned int min_height;
 
     ui_update_statusbars();
 
     CANVAS_LOCK();
 
     /* TODO we really shouldn't be setting this every frame! */
-    gtk_widget_set_size_request(canvas->event_box, context->native_view_min_width, context->native_view_min_height);
+    min_width = context->native_view_min_width;
+    min_height = context->native_view_min_height;
+    ui_limit_min_size(canvas, &min_width, &min_height);
+    gtk_widget_set_size_request(canvas->event_box, min_width, min_height);
 
     /*
      * Sometimes the OS wants to redraw part of the window. Haven't been able to
@@ -590,6 +603,7 @@ static void update_frame_textures(context_t *context, backbuffer_t *backbuffer)
     context->current_frame_height   = backbuffer->height;
     context->interlaced             = backbuffer->interlaced;
     context->pixel_aspect_ratio     = backbuffer->pixel_aspect_ratio;
+    context->hscale                 = backbuffer->hscale;
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, context->current_frame_texture);
@@ -861,6 +875,7 @@ static void crt_glow_passes(context_t *context)
     glDisable(GL_BLEND);
     constants.frame[0] = context->crt_history_width;
     constants.frame[1] = context->crt_history_height;
+    constants.hscale = (float)context->hscale;
     glBindVertexArray(context->vao);
 
     for (pass = 0; pass < 2; pass++) {
@@ -933,7 +948,11 @@ static void crt_screen_pass_rect(video_canvas_t *canvas, context_t *context, flo
                            mask_size, config->crt_shader_bloom, pic_h, &mask);
     constants.mask_type = mask.type; constants.mask_size = mask.size;
     constants.mask_dark = mask.dark; constants.mask_light = mask.light; constants.mask_spill = mask.spill;
+    constants.hscale = (float)context->hscale;
     constants.mask_bend = (float)config->crt_shader_mask_bend;
+    constants.cylinder = (float)config->crt_shader_cylinder;
+    constants.damper = crt_shader_damper_wires(&mask, config->crt_shader_damper_wires);
+    constants.damper_strength = (float)config->crt_shader_damper_strength / 100.0f;
     constants.halation = config->crt_shader_halation * 0.005f;
     constants.vignette = config->crt_shader_vignette * 0.01f;
     constants.convergence = mono ? 0 : config->crt_shader_convergence * 0.01f;
@@ -970,6 +989,7 @@ static void crt_screen_pass(video_canvas_t *canvas, context_t *context, float sc
 static bool crt_capture(video_canvas_t *canvas, context_t *context, float aspect,
                         unsigned int width, unsigned int height, unsigned char *rgb)
 {
+    GLint viewport[4];
     unsigned char *rows;
     float pic_w;
     float pic_h;
@@ -1002,9 +1022,12 @@ static bool crt_capture(video_canvas_t *canvas, context_t *context, float aspect
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return false;
     }
+    glGetIntegerv(GL_VIEWPORT, viewport);
     glViewport(0, 0, (GLsizei)width, (GLsizei)height);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
+    /* No glClear() here: the screen pass paints every pixel, and with Mesa's
+       software renderer a clear between binding the framebuffer and drawing
+       left gl_FragCoord flipped for the window: the picture came out upside
+       down and shifted. */
 
     /* the picture as large as fits, centred */
     if (aspect > (float)width / (float)height) {
@@ -1039,7 +1062,8 @@ static bool crt_capture(video_canvas_t *canvas, context_t *context, float aspect
     lib_free(rows);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    vice_opengl_renderer_set_viewport(context);
+    /* not vice_opengl_renderer_set_viewport(): that does nothing on macOS */
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
     return ok;
 }
 
@@ -1049,16 +1073,18 @@ static void crt_stream_capture(video_canvas_t *canvas, context_t *context, float
     float aspect = ((float)context->gl_backing_layer_width * scale_x)
                    / ((float)context->gl_backing_layer_height * scale_y);
     uint8_t *slot;
+    unsigned int width;
+    unsigned int height;
 
     if (!screenshot_shader_stream_active()) {
         return;
     }
-    slot = screenshot_shader_stream_slot();
+    slot = screenshot_shader_stream_slot(&width, &height);
     if (slot == NULL) {
         return;
     }
     if (crt_capture(canvas, context, aspect > 0.0f ? aspect : 4.0f / 3.0f,
-                    SCREENSHOT_SHADER_WIDTH, SCREENSHOT_SHADER_HEIGHT, slot)) {
+                    width, height, slot)) {
         screenshot_shader_stream_commit(slot, context->current_frame_tag);
     } else {
         screenshot_shader_stream_cancel(slot);
@@ -1809,7 +1835,7 @@ static void render(void *job_data, void *pool_data)
         } else {
             viewport_aspect = (float)context->native_view_width / (float)context->native_view_height;
         }
-        emulated_aspect = (float)context->current_frame_width / (float)context->current_frame_height;
+        emulated_aspect = (float)context->current_frame_width / (float)frame_hscale(context) / (float)context->current_frame_height;
 
         if (canvas->videoconfig->aspect_mode == VIDEO_ASPECT_MODE_TRUE) {
             emulated_aspect *= context->pixel_aspect_ratio;
@@ -1833,10 +1859,10 @@ static void render(void *job_data, void *pool_data)
 
     /* Calculate the minimum drawing area size to be enforced by gtk */
     if (canvas->videoconfig->aspect_mode == VIDEO_ASPECT_MODE_TRUE) {
-        context->native_view_min_width  = ceil((float)context->current_frame_width * context->pixel_aspect_ratio);
+        context->native_view_min_width  = ceil((float)context->current_frame_width / frame_hscale(context) * context->pixel_aspect_ratio);
         context->native_view_min_height = context->current_frame_height;
     } else {
-        context->native_view_min_width  = context->current_frame_width;
+        context->native_view_min_width  = context->current_frame_width / frame_hscale(context);
         context->native_view_min_height = context->current_frame_height;
     }
 

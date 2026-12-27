@@ -267,6 +267,7 @@ static void vice_directx_update_context(video_canvas_t *canvas, unsigned int wid
     context->emulated_width_next = width;
     context->emulated_height_next = height;
     context->pixel_aspect_ratio_next = canvas->geometry->pixel_aspect_ratio;
+    context->hscale_next = video_half_pixel_scale(canvas->videoconfig);
 
     CANVAS_UNLOCK();
 }
@@ -301,6 +302,7 @@ static void vice_directx_refresh_rect(video_canvas_t *canvas,
     backbuffer->width = context->emulated_width_next;
     backbuffer->height = context->emulated_height_next;
     backbuffer->pixel_aspect_ratio = context->pixel_aspect_ratio_next;
+    backbuffer->hscale = context->hscale_next;
     backbuffer->interlaced = canvas->videoconfig->interlaced;
     backbuffer->interlace_field = canvas->videoconfig->interlace_field;
     backbuffer->frame_tag = screenshot_frame_counter();
@@ -319,13 +321,18 @@ static void vice_directx_refresh_rect(video_canvas_t *canvas,
 static void vice_directx_on_ui_frame_clock(GdkFrameClock *clock, video_canvas_t *canvas)
 {
     context_t *context = canvas->renderer_context;
+    unsigned int min_width;
+    unsigned int min_height;
 
     ui_update_statusbars();
 
     CANVAS_LOCK();
 
     /* TODO we really shouldn't be setting this every frame! */
-    gtk_widget_set_size_request(canvas->event_box, context->window_min_width, context->window_min_height);
+    min_width = context->window_min_width;
+    min_height = context->window_min_height;
+    ui_limit_min_size(canvas, &min_width, &min_height);
+    gtk_widget_set_size_request(canvas->event_box, min_width, min_height);
 
     CANVAS_UNLOCK();
 }

@@ -10,7 +10,7 @@ dnl a development version. Don't add any strings to the version number (such
 dnl as '-dev' or 'beta'), the '-r$SVNREV' revision string is the only thing we
 dnl alllow after the version number.
 m4_define(vice_version_major, 3)
-m4_define(vice_version_minor, 10)
+m4_define(vice_version_minor, 11)
 m4_define(vice_version_build, 0)
 
 dnl Some people lose their shit if a version ends in .0
@@ -847,7 +847,7 @@ if test x"$is_win32" = "xyes" -o x"$is_win32_gtk3" = "xyes"; then
   fi
 
   dnl HardSID on Windows: the "HardSID USB" engine (--enable-hardsidusb, below);
-  dnl the old driver through the vendor's hardsid.dll was removed (vice-gsync).
+  dnl the old driver through the vendor's hardsid.dll was removed (vice-grue).
   if test x"$enable_parsid" = "xyes"; then
     AC_DEFINE(HAVE_PARSID,,[Support for ParSID.])
     AM_CONDITIONAL(HAVE_PARSID, true)

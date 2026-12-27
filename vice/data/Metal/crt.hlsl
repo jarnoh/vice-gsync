@@ -32,8 +32,12 @@ cbuffer params : register(b0)
     float view_height;
     float mask_bend;
     float edge_bow;
-    float mask_pad1;
-    float mask_pad2;
+    float hscale;
+    float cylinder;
+    float damper;
+    float damper_strength;
+    float damper_pad0;
+    float damper_pad1;
 };
 Texture2D<float4> frame0 : register(t0);
 Texture2D<float4> frame1 : register(t1);
@@ -62,11 +66,19 @@ float3 texel(int x, int y)
     return history.Load(int3(clamp(int2(x, y), int2(0, 0), int2(frame) - 1), 0)).rgb;
 }
 
+/* samples of the emulated frame per emulated pixel across: 2 with the S-Video
+   emulation (half pixels), otherwise 1 (or 0, not set) */
+float samples()
+{
+    return max(hscale, 1.0);
+}
+
 float3 line_at(float x, int y)
 {
     float fx = x - 0.5;
     float x0 = floor(fx);
-    float t = saturate((fx - x0 - 0.5) * sharpness + 0.5);
+    /* half pixels are samples of a band limited signal: no hard pixel edges */
+    float t = hscale > 1.5 ? fx - x0 : saturate((fx - x0 - 0.5) * sharpness + 0.5);
     return lerp(texel((int)x0, y), texel((int)x0 + 1, y), t);
 }
 
@@ -84,7 +96,7 @@ float3 scan_light(float2 s)
     float d = fy - y0;
     float3 l0 = line_at(s.x, int(y0));
     float3 l1 = line_at(s.x, int(y0) + 1);
-    float3 flat_lines = lerp(l0, l1, saturate((d - 0.5) * sharpness + 0.5));
+    float3 flat_lines = lerp(l0, l1, saturate((d - 0.5) * sharpness * samples() + 0.5));
     float3 lines = beam(d, l0) + beam(1.0 - d, l1);
     return lerp(flat_lines, lines, scanlines);
 }
@@ -184,7 +196,7 @@ float3 phosphor_bent(float2 p, float2 centre, float2 stretch)
 
 float3 glow_blur(Texture2D<float4> src, float2 p, float2 dir)
 {
-    float sigma = frame.x * 0.02;
+    float sigma = frame.x / samples() * 0.02;
     float3 sum = float3(0.0, 0.0, 0.0);
     float wsum = 0.0;
     [loop] for (int i = -24; i <= 24; i++) {
@@ -198,7 +210,7 @@ float3 glow_blur(Texture2D<float4> src, float2 p, float2 dir)
 
 float4 ps_glow_h(float4 pos : SV_Position) : SV_Target
 {
-    return float4(glow_blur(history, floor(pos.xy), float2(1.0, 0.0)), 1.0);
+    return float4(glow_blur(history, floor(pos.xy), float2(samples(), 0.0)), 1.0);
 }
 
 float4 ps_glow_v(float4 pos : SV_Position) : SV_Target
@@ -231,10 +243,13 @@ float4 ps_screen(float4 pos : SV_Position) : SV_Target
     float2 size = rect.zw - rect.xy;
     float2 c = (pos.xy - rect.xy) / size * 2.0 - 1.0;
     bool inside = all(abs(c) <= 1.0);
-    float2 stretch = 1.0 + curvature * c.yx * c.yx;
+    /* a cylindrical tube (Trinitron) is straight from top to bottom: only
+       the rows bend, the sides and the grille's stripes stay straight */
+    float2 bend = float2(cylinder > 0.5 ? 0.0 : 1.0, 1.0);
+    float2 stretch = 1.0 + curvature * bend * c.yx * c.yx;
     /* the edge of the lit area: like the picture, or bowed further in
        towards the corners (edge_bow); the middle of each side stays */
-    float2 ce = edge_bow > 0.0 ? c * (1.0 + (curvature + edge_bow) * c.yx * c.yx) : c * stretch;
+    float2 ce = edge_bow > 0.0 ? c * (1.0 + (curvature + edge_bow) * bend * c.yx * c.yx) : c * stretch;
     c *= stretch;
     float r = corner * min(size.x, size.y) * 0.5;
     float2 q = (abs(ce) - 1.0) * size * 0.5 + r;
@@ -245,6 +260,7 @@ float4 ps_screen(float4 pos : SV_Position) : SV_Target
     float3 lit = scan_light(s);
     if (convergence > 0.0) {
         float off = convergence * (0.3 + 0.35 * dot(c, c));
+        off *= samples();
         lit.r = scan_light(s + float2(off, 0.0)).r;
         lit.b = scan_light(s - float2(off, 0.0)).b;
     }
@@ -261,6 +277,14 @@ float4 ps_screen(float4 pos : SV_Position) : SV_Target
         float3 on = lit * mask_light;
         float3 spill = max(on - 1.0, 0.0) * mask_spill;
         lit = lerp(lit * mask_dark + spill, min(on, 1.0), ph);
+    }
+    if (damper > 0.5) {
+        /* shadow of the damper wires across an aperture grille: one wire two
+           thirds down, or two at a third and two thirds. The light scattered
+           in the glass (halation) comes on top. */
+        float wire = (damper > 1.5 ? abs(c.y) : c.y) - 1.0 / 3.0;
+        float w = wire * size.y * 0.5 / max(size.y * 0.0004, 0.6);
+        lit *= 1.0 - damper_strength * exp(-0.5 * w * w);
     }
     if (halation > 0.0) lit = lerp(lit, glow_at(s) * vig, halation);
     lit *= tint;

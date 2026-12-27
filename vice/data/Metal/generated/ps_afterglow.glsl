@@ -34,8 +34,12 @@ layout(std140) uniform params
     float view_height;
     float mask_bend;
     float edge_bow;
-    float mask_pad1;
-    float mask_pad2;
+    float hscale;
+    float cylinder;
+    float damper;
+    float damper_strength;
+    float damper_pad0;
+    float damper_pad1;
 } _46;
 
 uniform sampler2D SPIRV_Cross_Combinedframe0SPIRV_Cross_DummySampler;

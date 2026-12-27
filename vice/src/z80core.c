@@ -49,6 +49,8 @@ static uint8_t reg_r = 0;
 
 static uint8_t iff1 = 0;
 static uint8_t iff2 = 0;
+/* The last instruction was LD A,I or LD A,R, which put IFF2 in the P/V flag */
+static uint8_t iff2_in_flags = 0;
 static uint8_t im_mode = 0;
 
 static uint8_t reg_a2 = 0;
@@ -91,15 +93,41 @@ static void z80core_reset(void)
     iff2_1 = 0;
     iff1_2 = 0;
     iff2_2 = 0;
+    iff2_in_flags = 0;
     halt = 0;
 }
 
 #define opcode_t uint32_t
 
+#ifndef FETCH_OPCODE
 #define FETCH_OPCODE(o) ((o) = (LOAD(z80_reg_pc)               \
                                 | (LOAD(z80_reg_pc + 1) << 8)  \
                                 | (LOAD(z80_reg_pc + 2) << 16) \
                                 | (LOAD(z80_reg_pc + 3) << 24)))
+#endif
+
+/* Hooks for an includer that follows the machine cycles (x128sc) */
+#ifndef Z80_INSTRUCTION_START
+#define Z80_INSTRUCTION_START(opcode, mode)     /* the opcode has been read */
+#define Z80_INSTRUCTION_END()                   /* all of an instruction's CLK_ADDs are done */
+#define Z80_INTERRUPT_START(im)                 /* an interrupt is accepted */
+#endif
+#ifndef Z80_PENDING_INTERRUPT
+#define Z80_PENDING_INTERRUPT(pending) (pending)
+#endif
+
+/* A snapshot has been loaded in which another CPU runs */
+#ifndef Z80_IS_STOPPED
+#define Z80_IS_STOPPED() 0
+#endif
+
+/* Set by an includer for a machine they were measured on (C128) */
+#ifndef Z80_EI_NEXT
+#define Z80_LDAI_BUG 0                          /* 1: an interrupt after LD A,I or LD A,R clears P/V */
+#define Z80_EI_NEXT 0                           /* 1: EI delays interrupts by one instruction, not two */
+#define Z80_IM2_LOW_FIRST 0                     /* 1: the low byte of an IM 2 vector comes first */
+#define Z80_IM2_BUS 0                           /* the byte on the bus that selects the vector */
+#endif
 
 #define p0 (opcode & 0xff)
 #define p1 ((opcode >> 8) & 0xff)
@@ -716,6 +744,10 @@ static void export_registers(void)
                     monitor_check_icount_interrupt();                                     \
                 }                                                                         \
                 halt = 0;                                                                 \
+                if (Z80_LDAI_BUG && iff2_in_flags) {                                      \
+                    LOCAL_SET_PARITY(0);                                                  \
+                }                                                                         \
+                Z80_INTERRUPT_START(im_mode);                                             \
                 CLK_ADD(CLK, 7);                                                          \
                 --reg_sp;                                                                 \
                 STORE((reg_sp), ((uint8_t)(z80_reg_pc >> 8)));                               \
@@ -733,9 +765,12 @@ static void export_registers(void)
                     CLK_ADD(CLK, 3);                                                      \
                     JUMP(jumpdst);                                                        \
                 } else {                                                                  \
-                    jumpdst = (LOAD(reg_i << 8) << 8);                                    \
+                    jumpdst = (LOAD((reg_i << 8) + Z80_IM2_BUS) << 8);                    \
                     CLK_ADD(CLK, 3);                                                      \
-                    jumpdst |= (LOAD((reg_i << 8) + 1));                                  \
+                    jumpdst |= (LOAD((reg_i << 8) + Z80_IM2_BUS + 1));                    \
+                    if (Z80_IM2_LOW_FIRST) {                                              \
+                        jumpdst = (uint16_t)((jumpdst << 8) | (jumpdst >> 8));            \
+                    }                                                                     \
                     JUMP(jumpdst);                                                        \
                     CLK_ADD(CLK, 6);                                                      \
                 }                                                                         \
@@ -1122,8 +1157,11 @@ static void export_registers(void)
     do {                       \
         iff1_2 = 1;            \
         iff2_2 = 1;            \
-        iff1_1 = 0;            \
-        iff2_1 = 0;            \
+        iff1_1 = Z80_EI_NEXT;  \
+        iff2_1 = Z80_EI_NEXT;  \
+        if (Z80_EI_NEXT) {     \
+            iff1 = 0;          \
+        }                      \
         OPCODE_ENABLES_IRQ();  \
         CLK_ADD(CLK, clk_inc); \
         INC_PC(pc_inc);        \
@@ -1350,6 +1388,7 @@ static void export_registers(void)
         reg_a = reg_val;                    \
         reg_f = SZP[reg_a] | LOCAL_CARRY(); \
         LOCAL_SET_PARITY(iff2);             \
+        iff2_in_flags = 1;                  \
         CLK_ADD(CLK, 3);                    \
         INC_PC(2);                          \
     } while (0)
@@ -4033,19 +4072,25 @@ static void z80_maincpu_loop(interrupt_cpu_status_t *cpu_int_status, alarm_conte
     Z80_SET_DMA_REQUEST(0)
 
     do {
+        Z80_INSTRUCTION_END();
+
         while (CLK >= alarm_context_next_pending_clk(cpu_alarm_context)) {
             alarm_context_dispatch(cpu_alarm_context, CLK);
         }
         {
             enum cpu_int pending_interrupt;
 
-            pending_interrupt = cpu_int_status->global_pending_int;
+            pending_interrupt = Z80_PENDING_INTERRUPT(cpu_int_status->global_pending_int);
             if (pending_interrupt != IK_NONE) {
                 DO_INTERRUPT(pending_interrupt);
                 while (CLK >= alarm_context_next_pending_clk(cpu_alarm_context)) {
                     alarm_context_dispatch(cpu_alarm_context, CLK);
                 }
             }
+        }
+
+        if (Z80_IS_STOPPED()) {
+            return;
         }
 
         /* delay IFFs 2 instructions */
@@ -4060,9 +4105,11 @@ static void z80_maincpu_loop(interrupt_cpu_status_t *cpu_int_status, alarm_conte
             continue;
         }
 
+        iff2_in_flags = 0;
         SET_LAST_ADDR(z80_reg_pc);
 fetchmore:
         FETCH_OPCODE(opcode);
+        Z80_INSTRUCTION_START(opcode, inst_mode);
 
 #ifdef DEBUG
         if (debug.maincpu_traceflg) {
@@ -5027,6 +5074,8 @@ fetchmore:
         }
 
     } while (Z80_LOOP_COND);
+
+    Z80_INSTRUCTION_END();
 
     export_registers();
 }

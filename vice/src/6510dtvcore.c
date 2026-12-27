@@ -458,6 +458,8 @@
                 if (CPU_INT_STATUS->global_pending_int & IK_RESET) {           \
                     ik |= IK_RESET;                                            \
                 }                                                              \
+                /* a snapshot may have switched the CPU (C128) */              \
+                ik = (uint8_t)((ik & ~IK_DMA) | (CPU_INT_STATUS->global_pending_int & IK_DMA));\
             }                                                                  \
             if (ik & IK_RESET) {                                               \
                 interrupt_ack_reset(CPU_INT_STATUS);                           \
@@ -492,7 +494,7 @@
                     IMPORT_REGISTERS();                                        \
                 }                                                              \
             }                                                                  \
-            if (ik & IK_DMA) {                                                 \
+            if (CPU_INT_STATUS->global_pending_int & IK_DMA) {                 \
                 EXPORT_REGISTERS();                                            \
                 DMA_FUNC;                                                      \
                 interrupt_ack_dma(CPU_INT_STATUS);                             \
@@ -563,6 +565,8 @@
                 if (CPU_INT_STATUS->global_pending_int & IK_RESET) {           \
                     ik |= IK_RESET;                                            \
                 }                                                              \
+                /* a snapshot may have switched the CPU (C128) */              \
+                ik = (uint8_t)((ik & ~IK_DMA) | (CPU_INT_STATUS->global_pending_int & IK_DMA));\
             }                                                                  \
             if (ik & IK_RESET) {                                               \
                 interrupt_ack_reset(CPU_INT_STATUS);                           \
@@ -596,7 +600,7 @@
                     IMPORT_REGISTERS();                                        \
                 }                                                              \
             }                                                                  \
-            if (ik & IK_DMA) {                                                 \
+            if (CPU_INT_STATUS->global_pending_int & IK_DMA) {                 \
                 EXPORT_REGISTERS();                                            \
                 DMA_FUNC;                                                      \
                 interrupt_ack_dma(CPU_INT_STATUS);                             \
@@ -609,6 +613,12 @@
 
 /* Addressing modes.  For convenience, page boundary crossing cycles and
    ``idle'' memory reads are handled here as well. */
+
+/* The read before the high byte of base + index is right */
+#ifndef LOAD_DUMMY_INDEXED
+#define LOAD_DUMMY_INDEXED(base, index) \
+    LOAD_DUMMY((((base) + (index)) & 0xff) | ((base) & 0xff00))
+#endif
 
 #define GET_TEMP(dest) dest = new_value;
 
@@ -639,13 +649,13 @@
 
 #define INT_ABS_I_R(reg_i)                                     \
     if (!SKIP_CYCLE && ((((p2) & 0xff) + reg_i) > 0xff)) {     \
-        LOAD_DUMMY((((p2) + reg_i) & 0xff) | ((p2) & 0xff00)); \
+        LOAD_DUMMY_INDEXED(p2, reg_i);                         \
         CLK_INC();                                             \
     }
 
 #define INT_ABS_I_W(reg_i)                                     \
     if (!SKIP_CYCLE) {                                         \
-        LOAD_DUMMY((((p2) + reg_i) & 0xff) | ((p2) & 0xff00)); \
+        LOAD_DUMMY_INDEXED(p2, reg_i);                         \
         CLK_INC();                                             \
     }
 
@@ -792,7 +802,7 @@
     tmpa |= (LOAD_ZERO(p1 + 1) << 8);                          \
     CLK_INC();                                                 \
     if (!SKIP_CYCLE && ((((tmpa) & 0xff) + reg_y) > 0xff)) {   \
-        LOAD_DUMMY((tmpa & 0xff00) | ((tmpa + reg_y) & 0xff)); \
+        LOAD_DUMMY_INDEXED(tmpa, reg_y);                       \
         CLK_INC();                                             \
     }                                                          \
     addr = (tmpa + reg_y) & 0xffff;                            \
@@ -804,7 +814,7 @@
     tmpa |= (LOAD_ZERO(p1 + 1) << 8);                          \
     CLK_INC();                                                 \
     if (!SKIP_CYCLE) {                                         \
-        LOAD_DUMMY((tmpa & 0xff00) | ((tmpa + reg_y) & 0xff)); \
+        LOAD_DUMMY_INDEXED(tmpa, reg_y);                       \
         CLK_INC();                                             \
     }                                                          \
     addr = (tmpa + reg_y) & 0xffff;

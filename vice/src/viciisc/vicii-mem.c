@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "c64cia.h"
 #include "debug.h"
 #include "types.h"
 #include "vicii-chip-model.h"
@@ -455,8 +456,25 @@ void vicii_store(uint16_t addr, uint8_t value)
             sprite_color_store(addr, value);
             break;
 
-        case 0x2f:                /* $D02F: Unused */
-        case 0x30:                /* $D030: Unused */
+        case 0x2f:                /* $D02F: Unused (or VIC-IIe extended
+                                     keyboard rows) */
+            if (vicii.viciie) {
+                VICII_DEBUG_REGISTER(("Extended keyboard row enable: $%02X", value));
+                vicii.regs[0x2f] = value | 0xf8;
+                cia1_set_extended_keyboard_rows_mask(value);
+            }
+            break;
+
+        case 0x30:                /* $D030: Unused (or VIC-IIe 2 MHz and
+                                     test bits) */
+            if (vicii.viciie) {
+                VICII_DEBUG_REGISTER(("Store $D030: $%02X", value));
+                vicii.regs[0x30] = value | 0xfc;
+                vicii.fastmode = value & 1;
+                vicii.testmode = value & 2;
+            }
+            break;
+
         case 0x31:                /* $D031: Unused */
         case 0x32:                /* $D032: Unused */
         case 0x33:                /* $D033: Unused */
@@ -514,7 +532,7 @@ inline static uint8_t d01112_read(uint16_t addr)
 
 inline static uint8_t d019_read(void)
 {
-    return vicii.irq_status | 0x70;
+    return (uint8_t)((vicii.irq_status & ~vicii.irq_late) | 0x70);
 }
 
 inline static uint8_t d01e_read(void)
@@ -527,7 +545,11 @@ inline static uint8_t d01e_read(void)
     }
 
     vicii.regs[0x1e] = vicii.sprite_sprite_collisions;
-    vicii.clear_collisions = 0x1e;
+    if (vicii.clear_collisions & VICII_CLEAR_SS_NOW) {
+        /* second read in a row, see load_dummy_indexed() in mainc64cpu.c */
+        vicii.regs[0x1e] = 0;
+    }
+    vicii.clear_collisions |= VICII_CLEAR_SS;
     VICII_DEBUG_REGISTER(("Sprite-sprite collision mask: $%02X",
                           vicii.regs[0x1e]));
 
@@ -544,7 +566,11 @@ inline static uint8_t d01f_read(void)
     }
 
     vicii.regs[0x1f] = vicii.sprite_background_collisions;
-    vicii.clear_collisions = 0x1f;
+    if (vicii.clear_collisions & VICII_CLEAR_SB_NOW) {
+        /* second read in a row, see load_dummy_indexed() in mainc64cpu.c */
+        vicii.regs[0x1f] = 0;
+    }
+    vicii.clear_collisions |= VICII_CLEAR_SB;
     VICII_DEBUG_REGISTER(("Sprite-background collision mask: $%02X",
                           vicii.regs[0x1f]));
 
@@ -713,8 +739,13 @@ uint8_t vicii_read(uint16_t addr)
             value = vicii.regs[addr] | 0xf0;
             break;
 
-        case 0x2f:                /* $D02F: Unused */
-        case 0x30:                /* $D030: Unused */
+        case 0x2f:                /* $D02F: Unused (or VIC-IIe extended
+                                     keyboard rows) */
+        case 0x30:                /* $D030: Unused (or VIC-IIe 2 MHz and
+                                     test bits) */
+            value = vicii.viciie ? vicii.regs[addr] : 0xff;
+            break;
+
         case 0x31:                /* $D031: Unused */
         case 0x32:                /* $D032: Unused */
         case 0x33:                /* $D033: Unused */
@@ -764,6 +795,10 @@ uint8_t vicii_peek(uint16_t addr)
             return vicii.sprite_sprite_collisions;
         case 0x1f:            /* $D01F: Sprite-background collision */
             return vicii.sprite_background_collisions;
+        case 0x2f:            /* VIC-IIe extended keyboard rows */
+            return vicii.viciie ? vicii.regs[addr] | 0xf8 : 0xff;
+        case 0x30:            /* VIC-IIe 2 MHz and test bits */
+            return vicii.viciie ? vicii.regs[addr] | 0xfc : 0xff;
         default:
             return vicii.regs[addr] | unused_bits_in_registers[addr];
     }

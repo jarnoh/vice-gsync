@@ -65,6 +65,21 @@
  * $VICERES VDCCRTShaderEdgeBow      x128
  * $VICERES VICCRTShaderEdgeBow      xvic
  * $VICERES VICIICRTShaderEdgeBow    x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES CrtcCRTShaderCylinder           xpet xcbm2
+ * $VICERES TEDCRTShaderCylinder            xplus4
+ * $VICERES VDCCRTShaderCylinder            x128
+ * $VICERES VICCRTShaderCylinder            xvic
+ * $VICERES VICIICRTShaderCylinder          x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES CrtcCRTShaderDamperWires        xpet xcbm2
+ * $VICERES TEDCRTShaderDamperWires         xplus4
+ * $VICERES VDCCRTShaderDamperWires         x128
+ * $VICERES VICCRTShaderDamperWires         xvic
+ * $VICERES VICIICRTShaderDamperWires       x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES CrtcCRTShaderDamperStrength      xpet xcbm2
+ * $VICERES TEDCRTShaderDamperStrength       xplus4
+ * $VICERES VDCCRTShaderDamperStrength       x128
+ * $VICERES VICCRTShaderDamperStrength       xvic
+ * $VICERES VICIICRTShaderDamperStrength     x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
  * $VICERES CrtcCRTShaderBloom       xpet xcbm2
  * $VICERES TEDCRTShaderBloom        xplus4
  * $VICERES VDCCRTShaderBloom        x128
@@ -100,6 +115,30 @@
  * $VICERES VDCCRTShaderMonitor           x128
  * $VICERES VICCRTShaderMonitor           xvic
  * $VICERES VICIICRTShaderMonitor         x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideo xplus4
+ * $VICERES VICCRTShaderSVideo xvic
+ * $VICERES VICIICRTShaderSVideo x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoBandwidth xplus4
+ * $VICERES VICCRTShaderSVideoBandwidth xvic
+ * $VICERES VICIICRTShaderSVideoBandwidth x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoLumaRise xplus4
+ * $VICERES VICCRTShaderSVideoLumaRise xvic
+ * $VICERES VICIICRTShaderSVideoLumaRise x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoLumaFall xplus4
+ * $VICERES VICCRTShaderSVideoLumaFall xvic
+ * $VICERES VICIICRTShaderSVideoLumaFall x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoStripes xplus4
+ * $VICERES VICCRTShaderSVideoStripes xvic
+ * $VICERES VICIICRTShaderSVideoStripes x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoLumaNoise xplus4
+ * $VICERES VICCRTShaderSVideoLumaNoise xvic
+ * $VICERES VICIICRTShaderSVideoLumaNoise x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoChromaNoise xplus4
+ * $VICERES VICCRTShaderSVideoChromaNoise xvic
+ * $VICERES VICIICRTShaderSVideoChromaNoise x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
+ * $VICERES TEDCRTShaderSVideoJitter xplus4
+ * $VICERES VICCRTShaderSVideoJitter xvic
+ * $VICERES VICIICRTShaderSVideoJitter x64 x64sc xscpu64 xdtv64 x128 xcbm5x0
  */
 
 /*
@@ -218,6 +257,34 @@ static GtkWidget *add_shader_slider(shader_layout_t *lay, const char *text,
 }
 
 
+/** \brief  Add a labelled slider with its own range
+ *
+ * \param[in,out]   lay     layout
+ * \param[in]       text    label text
+ * \param[in]       tip     tooltip
+ * \param[in]       fmt     resource name format, "%s" is the chip
+ * \param[in]       chip    video chip prefix
+ * \param[in]       low     lowest value
+ * \param[in]       high    highest value
+ * \param[in]       step    step
+ *
+ * \return  the slider
+ */
+static GtkWidget *add_shader_slider_range(shader_layout_t *lay, const char *text,
+                                          const char *tip, const char *fmt, const char *chip,
+                                          int low, int high, int step)
+{
+    GtkWidget *scale;
+
+    scale = vice_gtk3_resource_scale_int_new_sprintf(fmt, GTK_ORIENTATION_HORIZONTAL,
+                                                     low, high, step, chip);
+    gtk_widget_set_hexpand(scale, TRUE);
+    gtk_widget_set_size_request(scale, 280, -1);
+    add_shader_row(lay, text, tip, scale);
+    return scale;
+}
+
+
 /** \brief  Phosphor mask types */
 static const vice_gtk3_combo_entry_int_t mask_types[] = {
     { "Off",                       0 },
@@ -235,6 +302,23 @@ static const vice_gtk3_combo_entry_int_t mask_sizes[] = {
     { "3 pixels", 3 },
     { "4 pixels", 4 },
     { "6 pixels", 6 },
+    VICE_GTK3_COMBO_ENTRY_INT_LIST_END
+};
+
+
+/** \brief  Shapes of the curved screen */
+static const vice_gtk3_combo_entry_int_t screen_shapes[] = {
+    { "Curved both ways",                    0 },
+    { "Curved sideways only (Trinitron)",    1 },
+    VICE_GTK3_COMBO_ENTRY_INT_LIST_END
+};
+
+
+/** \brief  Damper wires of an aperture grille */
+static const vice_gtk3_combo_entry_int_t damper_wires[] = {
+    { "None",                       0 },
+    { "One (small tubes)",          1 },
+    { "Two (larger tubes)",         2 },
     VICE_GTK3_COMBO_ENTRY_INT_LIST_END
 };
 
@@ -303,10 +387,13 @@ static void update_sensitivity(GtkWidget *grid)
 {
     GtkWidget *monitor = g_object_get_data(G_OBJECT(grid), "MonitorCombo");
     GtkWidget *mask_type = g_object_get_data(G_OBJECT(grid), "MaskTypeCombo");
+    GtkWidget *damper = g_object_get_data(G_OBJECT(grid), "DamperCombo");
     GPtrArray *mask_controls = g_object_get_data(G_OBJECT(grid), "MaskControls");
     GPtrArray *colour_controls = g_object_get_data(G_OBJECT(grid), "ColourControls");
+    GtkWidget *damper_strength = g_object_get_data(G_OBJECT(grid), "DamperStrength");
     gboolean colour;
     gboolean mask_on;
+    gboolean grille;
     guint i;
 
     if (monitor == NULL || mask_type == NULL || mask_controls == NULL || colour_controls == NULL) {
@@ -319,13 +406,17 @@ static void update_sensitivity(GtkWidget *grid)
     for (i = 0; i < mask_controls->len; i++) {
         set_row_sensitive(g_ptr_array_index(mask_controls, i), colour && mask_on);
     }
+    /* only an aperture grille has damper wires */
+    grille = colour && gtk_combo_box_get_active(GTK_COMBO_BOX(mask_type)) == 1;
+    set_row_sensitive(damper, grille);
+    set_row_sensitive(damper_strength, grille && gtk_combo_box_get_active(GTK_COMBO_BOX(damper)) > 0);
     for (i = 0; i < colour_controls->len; i++) {
         set_row_sensitive(g_ptr_array_index(colour_controls, i), colour);
     }
 }
 
 
-/** \brief  Handler for the 'changed' event of the phosphor mask type combo box
+/** \brief  Handler for the 'changed' event of the mask type and damper wires combo boxes
  *
  * \param[in]   combo   combo box
  * \param[in]   grid    controls grid
@@ -369,6 +460,87 @@ static void on_curved_toggled(GtkWidget *check, gpointer scale)
 }
 
 
+/** \brief  Handler for the 'toggled' event of the "S-Video signal" check button
+ *
+ * The S-Video settings only matter while it is on, and VICE's CRT emulation
+ * underneath only while it is off.
+ *
+ * \param[in]   check   check button
+ * \param[in]   palemu  "VICE's CRT emulation underneath" check button
+ */
+static void on_svideo_toggled(GtkWidget *check, gpointer palemu)
+{
+    GPtrArray *controls = g_object_get_data(G_OBJECT(check), "SVideoControls");
+    gboolean on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check));
+    guint i;
+
+    gtk_widget_set_sensitive(GTK_WIDGET(palemu), !on);
+    for (i = 0; i < controls->len; i++) {
+        set_row_sensitive(g_ptr_array_index(controls, i), on);
+    }
+}
+
+
+/** \brief  Add the S-Video signal controls (chips with a PAL/NTSC output)
+ *
+ * \param[in,out]   lay     layout
+ * \param[in]       chip    video chip prefix
+ * \param[in]       palemu  "VICE's CRT emulation underneath" check button
+ * \param[in,out]   row     box with \a palemu, "S-Video signal" goes next to it
+ */
+static void add_svideo_controls(shader_layout_t *lay, const char *chip, GtkWidget *palemu,
+                                GtkWidget *row)
+{
+    GPtrArray *controls = g_ptr_array_new();
+    GtkWidget *check;
+
+    check = vice_gtk3_resource_check_button_new_sprintf("%sCRTShaderSVideo",
+                                                        "S-Video signal (experimental)", chip);
+    gtk_widget_set_tooltip_text(check,
+            "Experimental: the PAL decoding is not right yet. "
+            "The picture as a monitor shows it from the S-Video (luma + chroma) "
+            "output, like the S-Video shader of the Denise emulator. Used instead of "
+            "VICE's CRT emulation underneath. The colour settings, odd line phase and "
+            "offset (Hanover bars) and the delay line type of the CRT page apply; blur "
+            "does not, the bandwidth below takes its place.");
+    gtk_box_pack_start(GTK_BOX(row), check, FALSE, FALSE, 0);
+
+    g_ptr_array_add(controls, add_shader_slider_range(lay, "Filter length",
+            "Length of the luma and chroma bandwidth filters. Longer = softer picture "
+            "and wider colour bleeding, 1 = no filter.",
+            "%sCRTShaderSVideoBandwidth", chip, 1, 21, 2));
+    g_ptr_array_add(controls, add_shader_slider_range(lay, "Luma rise (1/10 pixel)",
+            "How long the brightness takes to go up. Thin bright details on a dark "
+            "background get darker. 10 = at once.",
+            "%sCRTShaderSVideoLumaRise", chip, 10, 40, 1));
+    g_ptr_array_add(controls, add_shader_slider_range(lay, "Luma fall (1/10 pixel)",
+            "How long the brightness takes to go down. Bright details leave a short "
+            "shade to their right. 10 = at once.",
+            "%sCRTShaderSVideoLumaFall", chip, 10, 40, 1));
+    if (strcmp(chip, "VICII") == 0) {
+        g_ptr_array_add(controls, add_shader_slider_range(lay, "VIC-II stripes",
+                "The VIC-II's clock lines leak into the luma as faint vertical stripes, "
+                "repeating every 8 pixels. 0 = none.",
+                "%sCRTShaderSVideoStripes", chip, 0, 250, 5));
+    }
+    g_ptr_array_add(controls, add_shader_slider(lay, "Luma noise (%)",
+            "Random brightness noise. 0 = none.",
+            "%sCRTShaderSVideoLumaNoise", chip));
+    g_ptr_array_add(controls, add_shader_slider(lay, "Chroma noise (%)",
+            "Random colour noise. 0 = none.",
+            "%sCRTShaderSVideoChromaNoise", chip));
+    g_ptr_array_add(controls, add_shader_slider(lay, "Line jitter",
+            "Every line is shifted sideways by a random amount, new in each frame. "
+            "0 = none, 100 = up to 1 % of the picture width.",
+            "%sCRTShaderSVideoJitter", chip));
+
+    g_object_set_data_full(G_OBJECT(check), "SVideoControls", controls,
+                           (GDestroyNotify)g_ptr_array_unref);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_svideo_toggled), palemu);
+    on_svideo_toggled(check, palemu);
+}
+
+
 /** \brief  Add all GPU CRT shader controls
  *
  * \param[in,out]   lay     layout
@@ -379,6 +551,8 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
     GtkWidget *curved;
     GtkWidget *curvature;
     GtkWidget *edge_bow;
+    GtkWidget *shape;
+    GtkWidget *damper;
     GtkWidget *monitor;
     GtkWidget *mask_type;
     GtkWidget *afterglow;
@@ -396,6 +570,7 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
     {
         GtkWidget *palemu = vice_gtk3_resource_check_button_new_sprintf("%sCRTShaderPALEmulation",
                 "VICE's CRT emulation underneath", chip);
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
         int pal = strcmp(chip, "VICII") == 0 || strcmp(chip, "VIC") == 0 || strcmp(chip, "TED") == 0;
 
         gtk_widget_set_tooltip_text(palemu, pal
@@ -409,8 +584,12 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
                   "picture: blur and the colour settings of the CRT page. Its scanline "
                   "shade is left out (the shader draws the scanlines). Untick for the "
                   "plain palette colours.");
-        gtk_grid_attach(GTK_GRID(lay->grid), palemu, 0, lay->row, 2, 1);
+        gtk_box_pack_start(GTK_BOX(row), palemu, FALSE, FALSE, 0);
+        gtk_grid_attach(GTK_GRID(lay->grid), row, 0, lay->row, 2, 1);
         lay->row++;
+        if (pal) {
+            add_svideo_controls(lay, chip, palemu, row);
+        }
     }
 
     curved = vice_gtk3_resource_check_button_new_sprintf("%sCRTShaderCurved",
@@ -427,6 +606,14 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
                                   "%sCRTShaderCurvature", chip);
     g_signal_connect(curved, "toggled", G_CALLBACK(on_curved_toggled), curvature);
     on_curved_toggled(curved, curvature);
+
+    shape = add_shader_combo(lay, "Screen shape",
+            "Most tubes curve both ways. Sony's Trinitron tubes (PVM, BVM, many TVs and "
+            "monitors) are part of a cylinder: curved from side to side, straight from "
+            "top to bottom.",
+            "%sCRTShaderCylinder", screen_shapes, chip);
+    g_signal_connect(curved, "toggled", G_CALLBACK(on_curved_toggled), shape);
+    on_curved_toggled(curved, shape);
 
     edge_bow = add_shader_slider(lay, "Edge bow (%)",
                                  "Bends the edge of the picture further than the picture itself: "
@@ -485,6 +672,17 @@ static void add_shader_controls(shader_layout_t *lay, const char *chip)
             "that light over the gaps, so highlights stay bright and the mask fades in "
             "them, as on a real tube. 0 = the mask darkens highlights.",
             "%sCRTShaderBloom", chip));
+    damper = add_shader_combo(lay, "Damper wires",
+            "The aperture grille's stripes are held still by one or two very thin "
+            "horizontal wires, seen as faint dark lines on a bright picture: one about "
+            "two thirds down on small tubes, two on larger ones. None hides them.",
+            "%sCRTShaderDamperWires", damper_wires, chip);
+    g_object_set_data(G_OBJECT(lay->grid), "DamperCombo", damper);
+    g_object_set_data(G_OBJECT(lay->grid), "DamperStrength",
+            add_shader_slider(lay, "Damper wire strength (%)",
+            "How dark the damper wires are. 0 = invisible, 25 = faint, 100 = darkest.",
+            "%sCRTShaderDamperStrength", chip));
+    g_signal_connect(damper, "changed", G_CALLBACK(on_mask_type_changed), lay->grid);
     g_object_set_data_full(G_OBJECT(lay->grid), "MaskControls", mask_controls,
                            (GDestroyNotify)g_ptr_array_unref);
     g_signal_connect(mask_type, "changed", G_CALLBACK(on_mask_type_changed), lay->grid);

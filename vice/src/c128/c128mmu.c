@@ -56,6 +56,11 @@
 #include "z80.h"
 #include "z80mem.h"
 
+#ifdef X128SC
+/* the CPU core (mainc64cpu.c) starts REU transfers on writes to $FF00 itself */
+#define reu_dma(x) ((void)0)
+#endif
+
 /* #define MMU_DEBUG */
 /* #define DEBUG_KEYS */
 
@@ -295,28 +300,32 @@ static void mmu_update_page01_pointers(void)
     /* (shared window has priority over P0H/P1H) */
     uint8_t page_zero_bank, page_one_bank, current_bank;
 
-    if (c128_full_banks) {
-        page_zero_bank = (mmu[0x8] & 0x3);
-        page_one_bank  = (mmu[0xa] & 0x3);
-        current_bank = ((mmu[0] >> 6) & 0x3);
-    } else {
-        page_zero_bank = (mmu[0x8] & 0x1);
-        page_one_bank  = (mmu[0xa] & 0x1);
-        current_bank = ((mmu[0] >> 6) & 0x1);
-    }
+    page_zero_bank = (mmu[0x8] & 0x3);
+    page_one_bank  = (mmu[0xa] & 0x3);
+    current_bank = ((mmu[0] >> 6) & 0x3);
 
+    /* An access to the target page goes to page 0/1 when the bank of the
+       configuration is the bank of the pointer. The MMU compares both bits,
+       also when there is no RAM in banks 2 and 3: bank 2 is bank 0's RAM, but
+       it is not the same bank here (measured on a 128K C128, mmupage2.asm). */
     c128_mem_set_mmu_page_0_target_ram(mmu_is_valid_ram(mmu[0x7], page_zero_bank, current_bank));
     c128_mem_set_mmu_page_1_target_ram(mmu_is_valid_ram(mmu[0x9], page_one_bank, current_bank));
+
+    if (!c128_full_banks) {
+        page_zero_bank &= 0x1;
+        page_one_bank &= 0x1;
+    }
 
     c128_mem_set_mmu_page_0_bank(page_zero_bank);
     c128_mem_set_mmu_page_1_bank(page_one_bank);
 
     c128_mem_set_mmu_zp_sp_shared(mmu_is_in_shared_ram(0));
 
-    if (mmu_is_in_shared_ram(mmu[0x7] << 8)) {
+    /* Shared RAM is decided by the address of the access ($00xx/$01xx), not by
+       where the pointer goes: page 0 can be in the shared part of bank 1
+       (measured on a C128, mmupage2.asm). */
+    if (mmu_is_in_shared_ram(0)) {
         page_zero_bank = 0;
-    }
-    if (mmu_is_in_shared_ram(mmu[0x9] << 8)) {
         page_one_bank = 0;
     }
     mem_page_zero = mem_ram + (page_zero_bank << 16) + (mmu[0x7] << 8);
@@ -438,7 +447,8 @@ uint8_t mmu_peek(uint16_t addr)
             }
 
             /* 0x80 = 40/80 key released.  */
-            return (mmu[5] & 0x0f) | (mmu_column4080_key ? 0x80 : 0) | ((export.game ^ 1) << 4) | ((exrom ^ 1) << 5);
+            /* bits 1 and 2 are not used and read as 1 (measured on a C128) */
+            return (mmu[5] & 0x0f) | 0x06 | (mmu_column4080_key ? 0x80 : 0) | ((export.game ^ 1) << 4) | ((exrom ^ 1) << 5);
         }
 
         case 8:
@@ -678,6 +688,38 @@ void mmu_init(void)
     set_column4080_key(mmu_column4080_key, NULL);
 
     mmu[5] = 0;
+}
+
+void mmu_to_snapshot(uint8_t *data)
+{
+    int i;
+
+    for (i = 0; i < 11; i++) {
+        data[i] = mmu[i];
+    }
+    data[11] = p0h_latch;
+    data[12] = p1h_latch;
+}
+
+void mmu_from_snapshot(const uint8_t *data)
+{
+    int i;
+    int was_c64_mode = mmu[5] & 0x40;
+
+    /* a write to P0L or P1L takes the high byte from its latch */
+    p0h_latch = data[8];
+    p1h_latch = data[10];
+    for (i = 0; i < 11; i++) {
+        if (i != 8 && i != 10) {
+            mmu_store((uint16_t)i, data[i]);
+        }
+    }
+    p0h_latch = data[11];
+    p1h_latch = data[12];
+
+    if (was_c64_mode && !(data[5] & 0x40)) {
+        c128cartridge_switch_mode(0);
+    }
 }
 
 void mmu_reset(void)

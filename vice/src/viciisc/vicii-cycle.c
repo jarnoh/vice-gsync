@@ -212,8 +212,30 @@ static inline void vicii_cycle_start_of_frame(void)
     /* Retrigger light pen if line is still held low */
     if (vicii.light_pen.state) {
         /* add offset depending on chip model (FIXME use proper variable) */
-        vicii.light_pen.x_extra_bits = (vicii.color_latency ? 2 : 1);
+        vicii.light_pen.x_extra_bits = ((vicii.color_latency || vicii.viciie) ? 2 : 1);
         vicii_trigger_light_pen_internal(1);
+    }
+}
+
+/* The test bit of the VIC-IIe can shorten a frame. A monitor then starts the
+   next picture when the vertical sync comes, so the drawing continues there.
+   Measured on a PAL C128: the counter resting on line 303, 304 or 305 makes the
+   sync, also when it stops there in the middle of a line. Running through them in
+   three cycles does not, and a frame without them has no sync at all. */
+#define VICII_PAL_SYNC_LINE 303
+#define VICII_PAL_SYNC_LAST 305
+#define VICII_PAL_BLANK_FIRST 300
+#define VICII_PAL_BLANK_LAST  310
+
+static inline void vicii_sync_picture(void)
+{
+    if (vicii.testmode || vicii.screen_height != 312) {
+        return;
+    }
+    if (vicii.testmode_delay
+        ? (vicii.raster_line >= VICII_PAL_SYNC_LINE && vicii.raster_line <= VICII_PAL_SYNC_LAST)
+        : (vicii.raster_line == VICII_PAL_SYNC_LINE && vicii.raster_cycle == VICII_PAL_CYCLE(1))) {
+        vicii.raster.current_line = VICII_PAL_SYNC_LINE;
     }
 }
 
@@ -223,6 +245,48 @@ static inline void vicii_cycle_end_of_line(void)
     if (vicii.raster_line == vicii.screen_height - 1) {
         vicii.start_of_frame = 1;
     }
+}
+
+/* The raster line counter of the VIC-IIe. With the test bit in $D030 set it counts
+   in every cycle, not only in cycle 1. Measured on a PAL C128:
+   - The test bit acts from the second cycle after the write on (both ways).
+   - While the counter runs, the reset after the last line comes one cycle late: it
+     goes 310, 311, 312, 0, 1.
+   - If it has rested on line 311, it stays there for one count more; at the normal
+     end of a frame this is cycle 1, and cycle 2 resets it.
+   - The cycle after that normal reset does not count. */
+static inline void viciie_count_line(void)
+{
+    const unsigned int last_line = vicii.screen_height - 1;
+    int count = vicii.testmode_delay || vicii.raster_cycle == VICII_PAL_CYCLE(1);
+    int ran = vicii.line_counter_ran;
+
+    vicii.line_counter_ran = count;
+
+    /* Black during the vertical blanking. The test bit can bring these lines into
+       the visible part of the picture. Measured on a PAL C128, with the counter
+       running and at rest. */
+    if (vicii.raster_line >= VICII_PAL_BLANK_FIRST && vicii.raster_line <= VICII_PAL_BLANK_LAST
+        && vicii.screen_height == 312) {
+        memset(vicii.dbuf + vicii.dbuf_offset - 8, 0, 8);
+    }
+
+    if (vicii.raster_line > last_line) {
+        vicii_cycle_start_of_frame();
+    } else if (vicii.start_of_frame && !vicii.testmode_delay
+               && vicii.raster_cycle == VICII_PAL_CYCLE(2)) {
+        vicii_cycle_start_of_frame();
+        vicii.line_counter_skip = 1;
+        vicii.testmode_delay = vicii.testmode;
+        return;
+    } else if (count && !vicii.line_counter_skip
+               && (vicii.raster_line != last_line || ran)) {
+        vicii.raster_line++;
+    }
+
+    vicii_sync_picture();
+    vicii.line_counter_skip = 0;
+    vicii.testmode_delay = vicii.testmode;
 }
 
 static inline void vicii_cycle_start_of_line(void)
@@ -390,6 +454,15 @@ int vicii_cycle(void)
 
     /* perform phi2 fetch after the cpu has executed */
     vicii_fetch_sprites(vicii.cycle_flags);
+    if (vicii.matrix_from_cpu >= 0) {
+        vicii_fetch_matrix_from_cpu();
+    }
+    if (vicii.phi2_from_cpu) {
+        /* VIC-IIe at 2 MHz: it gets the bus three cycles after BA has reached the
+           CPU, and that is one cycle after the switch to 1 MHz */
+        vicii.prefetch_cycles = 3 + 1 + 1;
+        vicii.phi2_from_cpu = 0;
+    }
 
     /*
      *
@@ -420,25 +493,41 @@ int vicii_cycle(void)
     vicii_draw_cycle();
 
     /* clear any collision registers as initiated by $d01e or $d01f reads */
-    switch (vicii.clear_collisions) {
-        case 0x1e:
-            vicii.sprite_sprite_collisions = 0;
-            vicii.clear_collisions = 0;
-            break;
-        case 0x1f:
-            vicii.sprite_background_collisions = 0;
-            vicii.clear_collisions = 0;
-            break;
-        default:
-            break;
+    /* done while drawing, see vicii-draw-cycle.c: collisions after it count as new */
+    if (vicii.clear_collisions) {
+        if (vicii.clear_collisions & VICII_CLEAR_SS_NOW) {
+            can_sprite_sprite = 1;
+        }
+        if (vicii.clear_collisions & VICII_CLEAR_SB_NOW) {
+            can_sprite_background = 1;
+        }
+        /* reads in the cycle before this one: in the next */
+        vicii.clear_collisions = (uint8_t)((vicii.clear_collisions & (VICII_CLEAR_SS | VICII_CLEAR_SB)) << 2);
     }
 
     /* Trigger collision IRQs */
-    if (can_sprite_sprite && vicii.sprite_sprite_collisions) {
-        vicii_irq_sscoll_set();
-    }
-    if (can_sprite_background && vicii.sprite_background_collisions) {
-        vicii_irq_sbcoll_set();
+    vicii.irq_late = 0;
+    if ((can_sprite_sprite && vicii.sprite_sprite_collisions)
+        || (can_sprite_background && vicii.sprite_background_collisions)) {
+        int old_irq_status = vicii.irq_status;
+        int new_flags = 0;
+
+        if (can_sprite_sprite && vicii.sprite_sprite_collisions) {
+            vicii_irq_sscoll_set();
+            new_flags |= 4;
+        }
+        if (can_sprite_background && vicii.sprite_background_collisions) {
+            vicii_irq_sbcoll_set();
+            new_flags |= 2;
+        }
+        /* If the collision is at the last pixel, a read of $d019 in this cycle has the
+           collision's bit, but on a 6569 not yet bit 7. Measured on three PAL C64s: late at
+           pixel 7, not at pixel 1 (2 to 6 weren't measured). Two 8565s and three 8566s
+           have both bits. */
+        if (vicii.color_latency && !vicii.viciie
+            && !(new_flags & vicii.early_collisions & vicii.regs[0x1a])) {
+            vicii.irq_late = vicii.irq_status & ~old_irq_status & 0x80;
+        }
     }
 
     /*
@@ -459,7 +548,9 @@ int vicii_cycle(void)
         vicii_cycle_start_of_line();
     }
 
-    if (vicii.start_of_frame) {
+    if (vicii.viciie) {
+        viciie_count_line();
+    } else if (vicii.start_of_frame) {
         if (vicii.raster_cycle == VICII_PAL_CYCLE(2)) {
             vicii_cycle_start_of_frame();
         }
@@ -627,10 +718,37 @@ int vicii_cycle(void)
 /* The REU can use an additional cycle at the point where the dma of sprite 0 is turned on */
 /* this is because of late setting of BA due to internal delays */
 /* The CPU can't use this cycle as it checks the state later */
+/* returns one of the VICII_REU_BA_* values */
 int vicii_cycle_reu(void)
 {
     int check = vicii.raster_cycle == VICII_PAL_CYCLE(54) && (vicii.regs[0x15] & 1) && (vicii.regs[1] == (vicii.raster_line & 0xff)) && !(vicii.sprite_dma & 1);
-    return vicii_cycle() && !check;
+
+    if (!vicii_cycle()) {
+        return VICII_REU_BA_HIGH;
+    }
+    return check ? VICII_REU_BA_LATE : VICII_REU_BA_LOW;
+}
+
+/* On machines with the newer VIC-II (85xx), a DMA read from a CIA in a cycle
+   with BA low gets the RAM below it; with the 65xx it gets the CIA. */
+int vicii_ba_low_hides_io(void)
+{
+    return !vicii.color_latency;
+}
+
+/* Non zero in the first cycle with BA low */
+int vicii_ba_low_first(void)
+{
+    return vicii.prefetch_cycles == 3;
+}
+
+/* Non zero in the cycle in which the dma of sprite 0 has just been turned on: BA
+   went low late in it, see vicii_cycle_reu() */
+int vicii_ba_low_late(void)
+{
+    return vicii.raster_cycle == VICII_PAL_CYCLE(55) && (vicii.sprite_dma & 1)
+           && vicii.sprite[0].mcbase == 0 && (vicii.regs[0x15] & 1)
+           && vicii.regs[1] == (vicii.raster_line & 0xff);
 }
 
 /* Steal cycles from CPU  */

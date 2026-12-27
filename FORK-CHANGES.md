@@ -1,7 +1,7 @@
-# vice-gsync: changes to VICE in this fork
+# vice-grue: changes to VICE in this fork
 
-This fork (`grue74/vice-gsync`) is upstream VICE (`VICE-Team/svn-mirror`,
-`main`) plus the changes below. Each section says **what** was changed and
+This fork (`grue74/vice-grue`, called `vice-gsync` up to v3.10-gsync-33) is
+upstream VICE (`VICE-Team/svn-mirror`, `main`) plus the changes below. Each section says **what** was changed and
 **why**. `main` is kept as upstream `main` with these branches merged in (later
 work, such as the x64 CPU turbo, is committed on `main` directly):
 
@@ -16,7 +16,7 @@ To update from upstream: `git fetch upstream && git merge upstream/main`.
 ### Topic sets in `muhmi/vice-gsync`
 
 `muhmi/vice-gsync` `main` contains these topic commits in addition to
-`grue74/vice-gsync` `main`. Topic names identify the recorded commits after their
+`grue74/vice-grue` `main`. Topic names identify the recorded commits after their
 merged branches are removed.
 `python3 tools/check-fork-topics.py` (run in CI) verifies that every recorded
 commit is an ancestor of the checked commit and each topic has one row. Any
@@ -1247,6 +1247,32 @@ it is and the corners pull in, trimming a little of the picture there.
 Curvature 30 with bow 20 gives exactly the edge of Curvature 50 (tested).
 Off with "Curved screen" off. "Edge bow" under the curvature in the GUI.
 
+**Presets, cylindrical screen, damper wires (2026-12-24):** the shader panel
+(the settings page and the controls window) has a preset list: Default,
+Commodore 1084, Philips CM8833, Sony PVM, Sony BVM, Panasonic BT-H1450Y, Trinitron TV, Old colour TV, Green
+monitor, Amber monitor, Black & white TV. A preset sets all the shader
+settings and turns the shader on; the CRT page's colour settings are not
+touched. "Save as..." keeps the current settings as a preset of your own
+(`crtshader-presets.txt` in the user config directory), "Delete" removes one.
+"Own settings" is shown when the settings match no preset, and brings back
+what was there before a preset was chosen (until VICE exits). Files:
+`src/arch/gtk3/widgets/crtshaderpresets.{c,h}`. The masks follow the tubes
+(1084 and CM8833: slot mask, 0.42 mm; Sony: aperture grille; Panasonic: dot mask, 0.31 mm); the other values are chosen by eye.
+No preset uses the S-Video signal emulation (section 39), whose PAL decoding is
+wrong; choosing one turns it off and VICE's own PAL emulation on.
+
+Two Trinitron details were added for them, both off by default (the output is
+then pixel-identical to before, tested headless for every mask type):
+- `<CHIP>CRTShaderCylinder` (`-/+<chip>crtshadercylinder`), "Screen shape":
+  curved from side to side only; the sides and the stripes stay straight.
+- `<CHIP>CRTShaderDamperWires` (`-<chip>crtshaderdamperwires 0-2`): the faint
+  shadows of the wires across an aperture grille, one two thirds down or two
+  at a third and two thirds. Only with the aperture grille.
+- `<CHIP>CRTShaderDamperStrength` (`-<chip>crtshaderdamperstrength 0-100`,
+  default 25): how dark they are, in per cent.
+
+The controls window scrolls when the screen is too low for it.
+
 Suits Curvature about 30, Edge bow about 20 and Corner about 70 with the
 aperture grille at size 4 and full strength, from that photo: at 1440p, 4 pixels per triad on
 an RGB panel gives thin evenly spaced R, G, B stripes with dark gaps three
@@ -1774,11 +1800,11 @@ GPU CRT shader screenshot (DirectX on Windows, OpenGL on Linux/macOS):
 - Needs render filter "GPU CRT shader"; else VICE says so.
 
 GPU CRT shader video (ffmpeg driver):
-- "Record the GPU CRT shader picture (1440x1080)" on the video page of the
+- "Record the GPU CRT shader picture" on the video page of the
   recording dialog, resource `RecordShaderVideo` (`-recordshadervideo`).
   With render filter "GPU CRT shader" the video shows the shader picture.
 - While recording, the render thread draws every new emulated frame once more
-  at 1440x1080 into a ring of 8 buffers, tagged with its emulated frame number
+  at 1440x1080 (or the size below) into a ring of 8 buffers, tagged with its emulated frame number
   (`screenshot_frame_counter()`, set on the frame when the emulator hands it
   to the renderer). `screenshot_record()` gives the finished frames to the
   driver in order. The emulator never waits for the GPU.
@@ -1808,6 +1834,57 @@ program (`vice/out/fitwork/avsync/flashbeep.asm`, `analyze.py`): 2000 frames
 (40 s), none missing, 2880x2160 at 50.125 fps; sound 1.7 ms before the
 picture, drift 0.3 ms/min. A plain recording gives the same (-1.7 ms), so
 the old path is unchanged. DirectX builds, not seen yet.
+
+No ZMBV (2026-12-25): the outdated ZMBV recorder is not registered any more
+(`gfxoutput.c`), ffmpeg is the only video driver and the dialog has no driver
+list. Lossless recordings: format avi, codec FFV1. The `ZMBV...` settings in an
+old settings file are skipped. `zmbvdrv.c` stays in the tree, unused, to keep
+upstream merges easy.
+
+ffmpeg for Windows: `tools/ffmpeg-win64/build.sh` builds a small GPL ffmpeg.exe
+with only what VICE records, `add-to-package.py` puts it into a copy of the
+Windows zip (bin/ffmpeg.exe, licences in doc/ffmpeg). There are two Windows
+zips: with ffmpeg, and plain. Its source archives go on the release page.
+
+The matroska format is called mkv in the list, and its files are `.mkv` (the
+file name used the format's name); "matroska" in a settings file still works.
+
+Sound of ffmpeg recordings: always stereo. Mono sound (one SID, or Settings >
+Audio output mode mono) goes to left and right at the same level. The default
+bit rate is 192 kbit/s (was 64).
+
+Video resolution (the ffmpeg driver):
+- "Resolution" on the video page of the recording dialog, resource
+  `VideoRecordSize` (`-videorecordsize <0-8>`): 0 automatic (as before), 4:3
+  1 = 960x720, 2 = 1440x1080, 3 = 1920x1440, 4 = 2880x2160, and 16:9 with black
+  bars at the sides 5 = 1280x720, 6 = 1920x1080, 7 = 2560x1440, 8 = 3840x2160
+  (best for YouTube). The size is read when a recording starts.
+- The emulator picture is enlarged a whole number of times with sharp pixels,
+  then scaled down to as large as fits, with the pixel shape of the real
+  machine (`pixel_aspect` in `screenshot_t`; PAL 1.322:1, NTSC 1.167:1).
+  Automatic keeps square pixels as before.
+- The shader picture is drawn at the height of the file (4:3, ffmpeg adds the
+  bars); for 2160 lines at 1440x1080 and doubled, as in automatic. Measured with
+  a 3 pixel aperture grille on white, H.264: 2160 lines keep all of the mask's
+  colour, 1080 and 1440 lines about half (4:2:0). A wider triad helps only
+  from 6 pixels on, so "auto" stays 3 pixels in a capture.
+- Videos of 720 lines and more are converted and tagged as BT.709, which players
+  assume for HD (they were BT.601 without a tag: colours slightly off). Also
+  the automatic shader video.
+- "Encoding", resource `FFMPEGVideoQuality` (`-ffmpegvideoquality <0-1>`): 0 fast
+  (default; x264 veryfast, x265 superfast), 1 quality (medium for both, as
+  before). Used if ffmpeg's `-version` lists libx264 / libx265; else ffmpeg picks
+  its own encoder. 3840x2160 with 8 threads of a Threadripper 7960X: x264 78 / 41
+  frames per second, x265 66 / 28.
+- Lowest bit rate by size (two thirds of it for H.265): 5 / 10 / 16 / 35 Mbit/s for 720 / 1080 / 1440 / 2160
+  lines, 12 / 25 / 35 / 60 with the shader. A higher setting is kept.
+- Fixed on the way (OpenGL): with Mesa's software renderer the shader capture
+  was upside down and shifted, from a needless `glClear()` before the draw.
+
+Tested on Linux (Xvfb, software OpenGL): file size and picture shape for every
+size, C64 PAL and NTSC, C128, PET, FFV1; `analyze.py`: sound -1.5 ms, no drift at
+1440 and 2160 lines; two recordings in a row with different sizes, a shader
+screenshot during a recording. Metal: not compiled or tested here.
 
 ## 19b. Sound: silent at once on exit
 
@@ -1931,7 +2008,7 @@ folder that never appears gives five retries 1..5 s apart and then the old
 (`C:\msys64` or `MSYS2_ROOT`) and runs `vice/build/windows/build.sh` in its
 MINGW64 shell: `--deps` installs the MSYS2 packages (pacman), then the same
 autogen / configure (the release options) / build steps in `vice\out\windows`,
-and `make bindist` to a ready-to-run folder `GTK3VICE-3.10-local-win64`
+and `make bindist` to a ready-to-run folder `GTK3VICE-3.11-local-win64`
 (`--name`, `--no-dist`, `--clean`). README: "Build on Windows".
 A committed `.gitattributes` now keeps every clone LF, whatever
 `core.autocrlf` says: Git for Windows checks out CRLF by default, and VICE's
@@ -2514,3 +2591,312 @@ Files: `src/lib/libresidfp/src/chip_profiles_6581.inc`
   / -50.4 dB, Wizball #4 -37.5 / -39.7 / -40.1 dB (real chips -39.2).
 - Plain profiles: VICE's defaults and the settings-file migration don't
   change.
+
+## 39. GPU CRT shader: S-Video signal emulation (experimental)
+
+Files: `src/video/render1x1svideo.c`, `src/video/video-render-palntsc.c`,
+`src/video/video-resources.c`, `src/video/video-cmdline-options.c`,
+`src/video.h`, `src/arch/gtk3/widgets/videorenderfilterwidget.c`,
+`src/arch/gtk3/widgets/crtshaderwindow.c`
+
+The picture as a monitor shows it from the machine's S-Video (luma + chroma)
+output, after the `c64_svideo` shaders of the Denise emulator (by PiCiJi,
+public domain). "S-Video signal (experimental)" on the GPU CRT shader page, off
+by default. Experimental: the PAL decoding is not right yet.
+While on, it replaces "VICE's CRT emulation underneath". For the chips with a
+PAL/NTSC output (VIC-II, VIC, TED).
+
+It runs on the CPU, in new C code in place of the 1x1 PAL/NTSC renderer. As in
+Denise the signal has two samples per pixel. In the GTK3 UI both reach the
+shader: the frame is twice as wide, still with one row per raster line
+(`video_half_pixel_scale()`), and the renderers pass that on in the shader
+constant `hscale` (formerly padding), so that the picture's shape, halation and
+misconvergence stay the same. The shader interpolates smoothly between the half
+pixels, without its usual sharp pixel edges. Without S-Video the output is
+byte-identical to before. Other UIs average the two samples. For every raster line:
+VIC-II clock stripes in the luma, random line offset, luma rise and fall time,
+noise, band limiting filters for luma and both chroma components, then the PAL
+delay line. Denise's phase error and Hanover bars are VICE's odd line phase
+and offset, which apply here too, as do the colour settings and the delay line
+type of the CRT page. PAL blur doesn't: the filter length takes its place.
+
+| Resource                      | Range  | Default | Meaning                              |
+|-------------------------------|--------|---------|--------------------------------------|
+| `CRTShaderSVideo`             | 0/1    | 0       | S-Video signal emulation             |
+| `CRTShaderSVideoBandwidth`    | 1-21   | 9       | filter length, half pixels (odd)     |
+| `CRTShaderSVideoLumaRise`     | 10-40  | 20      | luma rise time, 1/10 pixel           |
+| `CRTShaderSVideoLumaFall`     | 10-40  | 12      | luma fall time, 1/10 pixel           |
+| `CRTShaderSVideoStripes`      | 0-250  | 105     | VIC-II PHI0/RAS/CAS stripes          |
+| `CRTShaderSVideoLumaNoise`    | 0-100 %| 0       | luma noise                           |
+| `CRTShaderSVideoChromaNoise`  | 0-100 %| 0       | chroma noise                         |
+| `CRTShaderSVideoJitter`       | 0-100  | 0       | random line offset, 100 = up to 1 % of the width |
+
+Command line options have the same names in lower case
+(`-VICIIcrtshadersvideo`, `+VICIIcrtshadersvideo`).
+
+Different from Denise:
+- No AEC and BA stripes (about 1 % of the luma at Denise's defaults): VICE's
+  frame buffer doesn't carry those signals.
+- One strength for the PHI0, RAS and CAS stripes instead of three.
+- Lines are shifted by the real border colour, not wrapped around.
+
+## 40. GTK3: window size presets, picture size kept with the status bar's controls
+
+Files: `src/arch/gtk3/ui.c`, `src/arch/gtk3/actions-display.c`,
+`src/arch/gtk3/uimachinemenu.c`, `src/arch/gtk3/directx_renderer.c`,
+`src/arch/gtk3/opengl_renderer.c`, `src/arch/shared/uiactions.{c,h}`
+
+- "Window size" in the Preferences menu: 50, 100, 200, 300, 400, 500 and 600 %.
+  100 % is one emulated pixel per screen pixel, also with double size or the
+  GPU CRT shader on; the aspect ratio setting applies to the width. The window
+  leaves fullscreen or maximized first and is never made larger than the
+  screen. Actions for hotkeys: `window-size-50` ... `window-size-600` (no
+  default keys).
+- VICE's natural size is the smallest a window can have. A smaller preset
+  lowers that; the preset is kept in `Window0Scale` / `Window1Scale` (0 = none)
+  for the next start. "Restore display state" sets it back to 0.
+- Fixed: hiding the CRT or mixer controls (tick boxes in the status bar) or the
+  status bar shrank the window to its smallest size. Now the window grows by
+  the height of the controls, as far as there is room below it, and gets its
+  old size back when they are hidden.
+
+## 41. Linux packages: settings survive moving the package
+
+Files: `src/arch/gtk3/widgets/base/resourcefilechooser.c`,
+`src/arch/gtk3/widgets/base/widgethelpers.{c,h}`,
+`src/arch/gtk3/actions-help.c`, `src/arch/gtk3/widgets/logfilewidget.c`,
+`src/arch/shared/archdep_get_vice_docsdir.c`
+
+By Max Vilkki (HardSID USB repository, 86cb1c9f27).
+
+- A ROM or keymap picked in VICE's own machine data directory was saved with
+  its full path, which failed once the unpacked package was moved or replaced
+  by a newer one. When `VICE_DATADIR` is set, as the Linux package's start
+  scripts do, the file is now saved by name alone. Files elsewhere, drive ROMs
+  included, keep their full path.
+- `VICE_DOCDIR` in the environment gives the manual's directory (not on
+  Windows).
+- For packages that change GTK's environment (an AppImage): `VICE_HOST_ENV`
+  lists the changed variables, and the manual and the log's directory open with
+  the user's own values (`VICE_HOST_<name>`).
+
+Tested with the Linux package built in WSL: a Kernal picked in the package is
+saved by name and loads after a move, a BASIC ROM elsewhere keeps its path.
+
+## 42. REU: swap timing as on a real 17xx (x64sc)
+
+Files: `src/c64/cart/reu.{c,h}`, `src/c64/c64memsc.c`,
+`src/viciisc/vicii-cycle.{c,h}`
+
+- How a swap behaves around the pauses for the VIC-II (bad lines, sprites) was
+  worked out from the reference data of VICE's `testprogs/REU/reutiming2`,
+  recorded on real units: a read in the first cycle with BA low is held, a byte
+  is read again when BA goes low between its read and its write or when the
+  pause is longer than a bad line, and a transfer whose last read falls in that
+  first cycle gives the bus back earlier.
+- With the newer VIC-II (C64C) a DMA read from a CIA in a cycle with BA low gets
+  the RAM below it; with the older one it gets the CIA.
+- `e`, `e3`, `e4` to `e6`, `f3`, `f4`, `g3`, `g4` pass with `-model c64c` and
+  their `-m2` versions with `-model c64`; before, all but `e-m2` and `e3-m2`
+  failed. The picture of `d3` now matches its reference. The `-m2` programs hold
+  the data of the older VIC-II, so each set passes on its own model only.
+- Copying from the REU to the C64 around a VIC-II pause (worked out from the
+  pictures of `c`, `c2`, `d`, `d2` and `badoublewrite`):
+  - When the VIC-II takes the bus just as the copy starts, the first byte is
+    written in the first cycle with BA low, and once more after the pause.
+  - When the last byte would fall in that cycle, it is written after the pause.
+  - When the copy ends right before it, the CPU waits for the whole pause.
+  `c2`, `d` and `badoublewrite` now match the pictures of real machines; `d2`
+  does on the older VIC-II and is off in one byte's width on the newer one. `c`
+  is off in one line below the last bad line, where nothing can hold up a write;
+  that line of the reference picture is doubtful.
+- x64 and x128 have no cycle-exact REU, and their
+  timing is as before.
+- What was wrong before: when BA went low between the read and the write of a
+  byte, VICE wrote the byte it had read before the pause; the real REU reads it
+  again, which takes one cycle more. The swap got ahead of the screen by a cycle
+  each time. A swap between RAM and REU always moved the right bytes.
+- xscpu64 uses the same REU code. 15 of the REU tests gave the same results and
+  pictures there with the old and the new code.
+- `d3` shows as failed in an automatic testbench run, because its exit snapshot
+  comes before the screen has settled; a later snapshot matches the reference.
+
+## 43. GTK3: the machine's running time in the status bar
+
+By Jarno Heikkinen (jarnoh/vice-gsync, 18302fc878).
+Files: `src/arch/gtk3/widgets/statusbarspeedwidget.{c,h}`
+
+- A third line under the CPU speed and the frame rate, HH:MM:SS. In x128 only
+  the VIC-II window has it, as with the frame rate.
+- It is emulated time, counted from the system clock: it starts from zero at
+  every reset (soft or hard), stops in pause, runs faster in warp mode, and the
+  CPU turbo doesn't change it. Loading a snapshot brings back the snapshot's time.
+- The status bar is a few pixels taller (9 in x64sc, 17 in VSID on Linux).
+
+## 44. x128: LXA and ANE opcodes as on a real C128
+
+Files: `src/c128/c128cpu.c`
+
+- x128 had its own versions of these two undocumented opcodes: LXA (`$AB`) without
+  the constant (`A & #n`), and ANE (`$8B`) with `$FF` at 1 MHz and `$EE` at 2 MHz.
+- Measured on a real PAL C128 (8502), 65536 tries each, in C128 and C64 mode, at
+  1 and 2 MHz: LXA always uses `$EE`, ANE `$EE` or `$EF` (bit 0 varies).
+- x128 now uses the opcodes of the common 6510 core, as x64 does: `$EE` for LXA and
+  `$EF` for ANE. `VICII/flibug/blackmail-ee` passes in C64 mode now.
+- Only one machine was measured. These opcodes are unstable, and another 8502 may
+  give something else.
+
+## 45. x128sc: a cycle exact C128 emulator
+
+Files: `src/c128/c128cpusc.{c,h}`, `src/c128/z80.c`, `src/viciisc/*`, `src/mainc64cpu.c`,
+`src/6510dtvcore.c`,
+`src/z80core.c`, `src/c64/cart/reu.c`, `src/c128/Makefile.am`, `src/Makefile.am`
+
+- A new program beside x128, with the CPU and VIC-II code of x64sc. x128 stays as it was.
+- C64 mode gives the results of x64sc in the VICE test programs.
+- 2 MHz mode: the 8502 waits for I/O accesses and refresh cycles, the VIC-IIe shows what
+  is on the bus, interrupts and the MMU registers have their 2 MHz timing.
+- The VIC-IIe's test bit in `$D030`, with which programs change the number of lines. The
+  picture starts again when the line counter rests on line 303, 304 or 305; lines 300-310
+  are black.
+- The Z80 runs in machine cycles with the VIC-IIe's wait states, takes its interrupts at the
+  right time, and hands the bus to the 8502 and back in the measured number of cycles.
+- REU transfers at 2 MHz, and at 1 MHz around sprite fetches. A transfer that starts or ends
+  just when the VIC-IIe asks for the bus follows a C128 with a 1541 Ultimate-II+, with a test
+  firmware whose REU timing was corrected after the tables of real 17xx units. The picture
+  of `REU/reutiming2/c3` on it is not the reference for a C64, so x128sc fails that test.
+  Whether the C128 or the Ultimate makes the difference is not known. x64sc keeps its rules.
+- An interrupt right after `LD A,I` or `LD A,R` clears the Z80's P/V flag (x128 has this, too).
+- Sprite collisions: a read of `$D01E` or `$D01F` clears the register at pixel 4 of the second
+  cycle after it; collisions before that are lost, with their interrupt. (x64sc: section 50.)
+- An instruction with a page crossing whose extra read is stopped by the VIC-IIe reads its
+  register twice: `$D01E` or `$DC0D` is empty in the second read.
+- The light pen's X position (`$D013`) is that of the older VIC-II.
+- Measured, but not emulated: a REU transfer started by the Z80 does not stop it on the real
+  C128, the Z80 takes the transferred bytes for instructions (here the transfer waits for the
+  8502). A test program that handed over to the Z80 with the 8502 at 2 MHz crashed the
+  computer (here it works).
+- The rules are in the comments of `c128cpusc.c` and `z80.c`.
+- Measured on one PAL C128 with the 8502 at 1 and 2 MHz and with its Z80, with test programs
+  that log CIA timers from many start cycles; REU with a 1541 Ultimate-II+ (corrected REU timing, see above), not a 17xx.
+  About 5,000 random test programs in C64 mode, at 1 and 2 MHz, give the same results on it.
+  On an NTSC C128 the lost half cycles at 2 MHz were measured (one test program, 325 values):
+  the same as here. The demo NTSC128 still looks different; the reason isn't known. The VDC is the same as in x128, not cycle exact.
+- Settings are in the section `C128SC`, snapshots are only for x128sc.
+
+## 46. x128: complete snapshots; REU transfer waiting for $FF00 in snapshots
+
+Files: `src/c128/c128memsnapshot.c`, `src/c128/c128mmu.c`, `src/c128/z80.c`,
+`src/6510core.c`, `src/6510dtvcore.c`, `src/z80core.c`, `src/c64/cart/reu.c`
+
+- x128 snapshots lost C64 mode, the CPU port, the latches of the MMU's page pointers and the
+  Z80's registers. They are in a new module `C128EXTRA`; older snapshots still load.
+- A snapshot can be loaded while the other CPU is running.
+- All emulators with an REU: a transfer that waited for the write to `$FF00` was lost.
+
+## 47. x128: crash with RAM bank 3 (`$E0`-`$FF` in `$FF00`)
+
+Files: `src/c128/c128mem.c`
+
+- VICE's new table for opcode fetches (kernal traps, svn r46515, see section 16) was only
+  filled for 224 of the MMU's 256 configurations. A program that selected RAM bank 3 made
+  x128 and x128sc crash at its next opcode. The same loop is in official VICE.
+- Found with random test programs in C128 mode (`$FF00` configurations, banks, common areas).
+
+## 48. x128, x128sc: moved zero page and stack, and the RAM they change places with
+
+Files: `src/c128/c128mmu.c`, `src/c128/c128mem.c`
+
+When `$D507`-`$D50A` move page 0 or 1, an access to the target page goes to page 0/1 instead.
+Three details were wrong, measured on a PAL C128 with 128K:
+
+- The two pages only change places if the RAM bank in `$FF00` is the pointer's bank, and the MMU
+  compares both bank bits. Bank 2 is bank 0's RAM, but not the same bank for this.
+- Such an access follows the common RAM setting for the address the program uses: in common
+  RAM it goes to page 0/1 of bank 0.
+- x128's fast path to page 0 and 1 used bank 0 when the target page was in common RAM. Page 0
+  is only common when the bottom is: with common RAM at the top, page 0 can be moved to `$1F000`.
+- Still open: `testprogs/c128/z80/mmu_zp_sp` (VICE bug 1825) fails as before; the
+  reason isn't known yet.
+
+## 49. x128sc: REU reads of the I/O area while the VIC-IIe takes the bus
+
+Files: `src/c128/c128mem.c`
+
+- When the REU reads `$D000`-`$DFFF` in a cycle in which BA has just gone low (it happens in
+  swaps), it gets the RAM below. x128sc did this for the CIAs only. On a PAL C128 with a 1541
+  Ultimate-II+ it is so for the whole area: VIC-IIe, SID, MMU, VDC, colour RAM, CIAs, `$DE00`.
+- x64sc keeps its rule (CIAs only, 85xx only): not measured on a C64.
+
+## 50. x64sc: sprite collision registers, page crossings held by the VIC-II
+
+Files: `src/viciisc/*`, `src/mainc64cpu.c`, `src/c128/c128cpusc.c`
+
+Two rules of x128sc (section 45) now apply to x64sc as well, and the collision rule to every
+emulator with this VIC-II code (xscpu64):
+
+- A read of `$D01E` or `$D01F` clears the register at pixel 4 of the second cycle after it, a
+  cycle later than before. Collisions before that are lost, with their interrupt.
+- If the VIC-II stops the CPU in the extra read of a page crossing, the register is read twice:
+  `$D01E`, `$D01F`, `$DC0D` or `$DD0D` is empty in the second read.
+- Measured with a test disk on two PAL C64s by Trurl (boards 250425 and 250407): both give the
+  results of the PAL C128 in the 900 cases for these rules; x64sc had 33 of them wrong. Now x64sc
+  agrees with both in 1,619 of the disk's 1,620 cases. The 250407 behaves like a 6569R1: with that
+  model set, its light pen interrupt agrees, too. For the newer chips see section 51.
+- VICE's test program `spritevssprite` passes now.
+- Snapshots of older versions still load.
+
+## 51. x64sc: reading the interrupt flags in two special cycles
+
+Files: `src/core/ciacore.c`, `src/viciisc/*`
+
+Found with the same test disk on five PAL C64s (boards 250425, 250407, SX-64 251102, two C64Cs
+250469 with an 8565 and new CIAs), run by Trurl:
+
+- New CIA (6526A, 8521), all emulators: a flag that a read of `$DC0D` or `$DD0D` has seen doesn't
+  show again in a read in the very next cycle. The CPU reads like that when the VIC-II stops it in
+  the extra read of a page crossing. If the first read has bit 7 (the interrupt is enabled), the
+  flag does show again, as before: VICE's `CIA/dd0dtest` expects that. The old CIA was right.
+- 6569: when a sprite collision comes at the last pixel of a cycle, a read of `$D019` in that
+  cycle has the collision's bit, but not yet bit 7. At pixel 1 it has both; pixels 2 to 6 were not
+  measured. On the 8565 and the 8566 both bits come together, as before.
+- x64sc now agrees with the three older machines in all 1,620 cases, and with the C64Cs in all but
+  those that read the light pen's X position.
+- The light pen's X position on the 8565 is as before (`$F1` in the test, as VICE's `lp-trigger`
+  expects it). One of the C64Cs gives `$F2`, like a 6569, the other gives both.
+
+## 52. x128sc: interrupts of a new CIA at 2 MHz and for the Z80
+
+Files: `src/c128/c128cpusc.c`, `src/c128/z80.c`, `src/mainc64cpu.c`
+
+- The interrupt of a new CIA (8521, 6526A) comes half a cycle earlier than that of an old one. The
+  CPU at 1 MHz sees that as a whole cycle, and so did x128sc at 2 MHz and with the Z80.
+- Measured with a test disk on a PAL C128 of Trurl (board 310381 rev 9). Its IRQs come as from a
+  new CIA 1 and its NMIs as from an old CIA 2; with `-cia1model 1 -cia2model 0` x128sc has the
+  timing of all its 208 tests now (one of them reads a byte that no chip drives). The NMI of a new
+  CIA 2 is taken to be alike.
+- With old CIAs nothing changes: same timing as the first C128.
+
+## 53. x128, x128sc: when the VDC is busy, and its light pen registers
+
+Files: `src/vdc/vdc-mem.c`, `src/vdc/vdc.c`, `src/c128/c128cia1.c`
+
+`$D600` bit 7 (ready) came from a rough estimate: 43 cycles after an access in the picture, 4 in
+the border, and a fixed time per byte for fills and copies. Now it follows the VDC's memory
+accesses, as measured on a PAL C128 (8563, 16 KB):
+
+- One memory access per character clock. Every picture line begins with the accesses of the
+  display (R1 of them), then come the refresh accesses (R36).
+- On the first line of a row the VDC begins to fetch the characters and attributes of the next row.
+  With 80 columns and attributes that takes everything that is left for almost four lines: an
+  access of the CPU can take more than 230 cycles.
+- The CPU gets the rest: one access for a byte read or written through R31, for a write to R19 and
+  for each byte of a fill, two for each byte of a copy. Other registers and the write to R18 never
+  make the VDC busy.
+- R1, R25 (text or bitmap, attributes) and R36 count, as on the real chip.
+- 256 writes through R31 take 10,276 cycles on the real C128 and 10,270 in x128sc, on average over
+  the frame; a fill of 255 bytes takes 556 and 555.
+- A pulse on the light pen line (CIA 1 port B, bit 4) now puts the VDC's position into R16 and R17
+  and sets `$D600` bit 6, when the line goes high again. Before, only a light pen device did that.
+- Not measured: other VDC revisions, the 8568 of the C128DCR, interlace, double width characters,
+  smooth scrolling and accesses while the VDC is busy. The picture is drawn as before.

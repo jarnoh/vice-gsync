@@ -116,6 +116,12 @@ struct vicii_s {
     /* Interrupt register.  */
     int irq_status;             /* = 0; */
 
+    /* 0x80 in a cycle in which bit 7 of $d019 can't be read yet, see vicii-cycle.c */
+    int irq_late;
+
+    /* sprite collisions before the last pixel of the cycle: interrupt bits as in $d019 */
+    int early_collisions;
+
     /* Line for raster compare IRQ.  */
     unsigned int raster_irq_line;
 
@@ -166,6 +172,11 @@ struct vicii_s {
     uint8_t sprite_background_collisions;
 
     /* flag to signal collision clearing */
+    /* VICII_CLEAR_* bits */
+#define VICII_CLEAR_SS     0x01    /* $d01e was read */
+#define VICII_CLEAR_SB     0x02    /* $d01f was read */
+#define VICII_CLEAR_SS_NOW 0x04    /* and in the cycle before */
+#define VICII_CLEAR_SB_NOW 0x08
     uint8_t clear_collisions;
 
     /* Flag: are we in idle state? */
@@ -246,6 +257,35 @@ struct vicii_s {
 
     /* Main border flag (this is what controls rendering) */
     int main_border;
+
+    /* Flag: is this a VIC-IIe (C128)?  Set by vicii_init(VICII_EXTENDED).  */
+    int viciie;
+
+    /* VIC-IIe: 2 MHz bit in $D030.  */
+    int fastmode;
+
+    /* VIC-IIe: test bit in $D030, the line counter counts cycles.  */
+    int testmode;
+    int testmode_delay;
+
+    /* VIC-IIe: the line counter counted in the last cycle / skips this one  */
+    int line_counter_ran;
+    int line_counter_skip;
+
+    /* VIC-IIe: the CPU has the bus in this Phi1 (2 MHz), so the VIC-II fetches
+       last_cpu_val.  */
+    int phi1_from_cpu;
+
+    /* VIC-IIe: the CPU had the bus in the Phi2 that just ended although the
+       VIC-II wanted it (2 MHz), and the value on the bus then.  */
+    int phi2_from_cpu;
+    uint8_t phi2_cpu_val;
+
+    /* VIC-IIe: this column's matrix fetch waits for that value, -1: none  */
+    int matrix_from_cpu;
+
+    /* Last value on the CPU's data bus, only kept by the C128 memory code.  */
+    uint8_t last_cpu_val;
 
     /* Counter used for DRAM refresh accesses.  */
     uint8_t refresh_counter;

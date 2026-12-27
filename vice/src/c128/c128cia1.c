@@ -47,6 +47,7 @@
 #include "maincpu.h"
 #include "types.h"
 #include "userport.h"
+#include "vdc.h"
 #include "vicii.h"
 
 #ifdef HAVE_MOUSE
@@ -136,6 +137,7 @@ static void cia1_internal_lightpen_check(uint8_t pa, uint8_t pb)
     m = val & pb & read_joyport_dig(JOYPORT_1);
 
     vicii_set_light_pen(maincpu_clk, !(m & 0x10));
+    vdc_set_light_pen(maincpu_clk, !(m & 0x10));
 }
 
 void cia1_check_lightpen(void)
@@ -290,6 +292,11 @@ void cia1_setup_context(machine_context_t *machine_ctx)
     cia1_set_timing(cia, C64_PAL_CYCLES_PER_SEC, 50);
 
     ciacore_setup_context(cia);
+
+#ifdef X128SC
+    /* the CPU core runs the clock up to the cycle of the access, as in x64sc */
+    cia->write_offset = 0;
+#endif
 
     cia->model = cia1_model;
 

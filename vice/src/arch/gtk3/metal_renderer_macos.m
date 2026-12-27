@@ -660,6 +660,7 @@ typedef struct {
     unsigned int width, height, dropped;
     unsigned int emulated_width, emulated_height;
     unsigned int frame_width;
+    int hscale;
     uint64_t present_id;
     float aspect;
     float background;
@@ -820,7 +821,7 @@ static void metal_worker(void *job_data, void *pool_data)
         float vw = context->width, vh = context->height;
         if (canvas->videoconfig->aspect_mode != VIDEO_ASPECT_MODE_NONE && vw > 0 && vh > 0) {
             float viewport = frame.rotate ? vh / vw : vw / vh;
-            float aspect = (float)buffer->width / buffer->height;
+            float aspect = (float)buffer->width / buffer->hscale / buffer->height;
             aspect *= canvas->videoconfig->aspect_mode == VIDEO_ASPECT_MODE_TRUE ?
                 buffer->pixel_aspect_ratio : canvas->videoconfig->aspect_ratio;
             if (aspect < viewport) frame.scaleX = aspect / viewport;
@@ -864,8 +865,12 @@ static void metal_worker(void *job_data, void *pool_data)
             p->mask_type = mask.type; p->mask_size = mask.size;
             p->mask_dark = mask.dark; p->mask_light = mask.light; p->mask_spill = mask.spill;
             p->mask_bend = (float)config->crt_shader_mask_bend;
+            p->cylinder = (float)config->crt_shader_cylinder;
+            p->damper = crt_shader_damper_wires(&mask, config->crt_shader_damper_wires);
+            p->damper_strength = (float)config->crt_shader_damper_strength / 100.0f;
             p->halation = config->crt_shader_halation * 0.005f;
             p->vignette = config->crt_shader_vignette * 0.01f;
+            p->hscale = buffer->hscale;
             p->convergence = p->mono ? 0 : config->crt_shader_convergence * 0.01f;
         }
         CAMetalLayer *layer = [context->layer retain];
@@ -990,9 +995,10 @@ static void metal_worker(void *job_data, void *pool_data)
         }
         pthread_mutex_unlock(&context->capture_lock);
         if (is_new && frame.crt && screenshot_shader_stream_active()) {
-            uint8_t *slot = screenshot_shader_stream_slot();
+            unsigned int width, height;
+            uint8_t *slot = screenshot_shader_stream_slot(&width, &height);
             if (slot) {
-                if (metal_capture_frame(context, frame, SCREENSHOT_SHADER_WIDTH, SCREENSHOT_SHADER_HEIGHT, slot))
+                if (metal_capture_frame(context, frame, width, height, slot))
                     screenshot_shader_stream_commit(slot, buffer->frame_tag);
                 else screenshot_shader_stream_cancel(slot);
             }
@@ -1127,6 +1133,7 @@ static void metal_update(video_canvas_t *canvas, unsigned int width, unsigned in
     context->frame_width = width;
     context->emulated_width = width;
     context->emulated_height = height;
+    context->hscale = video_half_pixel_scale(canvas->videoconfig);
     context->aspect = canvas->geometry->pixel_aspect_ratio;
     pthread_mutex_unlock(&canvas->lock);
 }
@@ -1151,6 +1158,7 @@ static void metal_refresh(video_canvas_t *canvas, unsigned int xs, unsigned int 
     buffer->width = w;
     buffer->height = h;
     buffer->pixel_aspect_ratio = context->aspect;
+    buffer->hscale = context->hscale;
     buffer->interlaced = canvas->videoconfig->interlaced;
     buffer->interlace_field = canvas->videoconfig->interlace_field;
     buffer->frame_tag = screenshot_frame_counter();

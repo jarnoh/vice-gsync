@@ -74,6 +74,14 @@
 #include "z80mem.h"
 #include "video.h"
 
+#ifdef X128SC
+#include "c128cpusc.h"
+#include "vicii-cycle.h"
+
+/* the CPU core (mainc64cpu.c) starts REU transfers on writes to $FF00 itself */
+#define reu_dma(x) ((void)0)
+#endif
+
 /* #define DEBUG_MEM */
 /* #define DEBUG_MMU */
 /* #define DEBUG_KEYS */
@@ -290,6 +298,13 @@ void c128_mem_set_mmu_zp_sp_shared(uint8_t val)
     c128_mem_mmu_zp_sp_shared = val;
 }
 
+/* The RAM bank for an access to the target page of page 0/1, which goes to page 0/1 itself. The shared RAM is
+   decided by the address of the access, not by page 0/1 (measured on a C128, mmupage.asm and mmupage2.asm). */
+static uint8_t c128_mem_mmu_target_bank(uint16_t address, uint8_t bank)
+{
+    return (address > top_shared_limit || address < bottom_shared_limit) ? 0 : bank;
+}
+
 /* returns 0x100 if normal read needs to be done, or <0x100 if the read was remapped */
 static uint16_t z80_mem_mmu_wrap_read_zero(uint16_t address)
 {
@@ -327,7 +342,7 @@ static uint16_t z80_mem_mmu_wrap_read_zero(uint16_t address)
     /* check if the address page is page 0 target and if it is current RAM, ifso replace addr with page 0 and bank 0 */
     } else if (addr_page == c128_mem_mmu_page_0 && c128_mem_mmu_page_0_target_ram) {
         addr_page = 0;
-        addr_bank = c128_mem_mmu_page_0_bank;
+        addr_bank = c128_mem_mmu_target_bank(address, c128_mem_mmu_page_0_bank);
         use_ram_only = 1;
     }
 
@@ -406,7 +421,7 @@ static uint16_t c128_mem_mmu_wrap_read(uint16_t address)
     /* check if the address page is page 1 target and if it is current RAM, ifso replace addr with page 1 and bank 0 */
     } else if (addr_page == c128_mem_mmu_page_1 && c128_mem_mmu_page_1_target_ram) {
         addr_page = 1;
-        addr_bank = c128_mem_mmu_page_1_bank;
+        addr_bank = c128_mem_mmu_target_bank(address, c128_mem_mmu_page_1_bank);
         use_ram_only = 1;
     /* check if the address page is page 0 and replace addr with mmu given page and bank */
     } else if (addr_page == 0) {
@@ -421,7 +436,7 @@ static uint16_t c128_mem_mmu_wrap_read(uint16_t address)
     /* check if the address page is page 0 target and if it is current RAM, ifso replace addr with page 0 and bank 0 */
     } else if (addr_page == c128_mem_mmu_page_0 && c128_mem_mmu_page_0_target_ram) {
         addr_page = 0;
-        addr_bank = c128_mem_mmu_page_0_bank;
+        addr_bank = c128_mem_mmu_target_bank(address, c128_mem_mmu_page_0_bank);
         use_ram_only = 1;
     }
 
@@ -487,7 +502,7 @@ static uint8_t z80_mem_mmu_wrap_store(uint16_t address, uint8_t value)
     /* check if the address page is page 1 target and if it is current RAM, ifso replace addr with page 1 and bank 0 */
     } else if (addr_page == c128_mem_mmu_page_1 && c128_mem_mmu_page_1_target_ram) {
         addr_page = 1;
-        addr_bank = c128_mem_mmu_page_1_bank;
+        addr_bank = c128_mem_mmu_target_bank(address, c128_mem_mmu_page_1_bank);
         use_ram_only = 1;
     /* check if the address page is page 0 and replace addr with mmu given page and bank */
     } else if (addr_page == 0) {
@@ -502,7 +517,7 @@ static uint8_t z80_mem_mmu_wrap_store(uint16_t address, uint8_t value)
     /* check if the address page is page 0 target and if it is current RAM, ifso replace addr with page 0 and bank 0 */
     } else if (addr_page == c128_mem_mmu_page_0 && c128_mem_mmu_page_0_target_ram) {
         addr_page = 0;
-        addr_bank = c128_mem_mmu_page_0_bank;
+        addr_bank = c128_mem_mmu_target_bank(address, c128_mem_mmu_page_0_bank);
         use_ram_only = 1;
     }
 
@@ -976,6 +991,39 @@ uint8_t mem_dma_read(uint16_t addr)
 
 
 /* ------------------------------------------------------------------------- */
+
+#ifdef X128SC
+/* Is I/O visible at $D000-$DFFF? The C64 and C128 mode memory maps have different
+   handlers for the CIA. */
+int c128_mem_io_visible(void)
+{
+    read_func_ptr_t cia_page = mem_read_tab[mem_config][0xdc];
+
+    return cia_page == cia1_read || cia_page == c128_cia1_read;
+}
+
+/* What the 8502 has on its bus while BA low holds it in a read. I/O registers are
+   not read twice: then it is the byte of the cycle before. */
+uint8_t c128_mem_held_byte(uint16_t addr)
+{
+    if (addr >= 2 && ((addr & 0xf000) != 0xd000 || !c128_mem_io_visible())) {
+        mem_read_tab[mem_config][addr >> 8](addr);
+    }
+    return vicii.last_cpu_val;
+}
+
+/* A DMA read in a cycle with BA low, see mem_dma_read_ba_low() in c64memsc.c.
+   A real PAL C128 in C64 mode reads the RAM below the CIAs too (reutiming2/e.prg
+   and e3.prg pass on it, e-m2.prg does not), and the RAM below everything else from
+   $D000 to $DFFF: VIC-II, SID, VDC, colour RAM, $DE00 (c128hw/iobalow.asm). */
+uint8_t c128_mem_dma_read_ba_low(uint16_t addr)
+{
+    if ((addr & 0xf000) == 0xd000 && c128_mem_io_visible() && vicii_ba_low_hides_io()) {
+        return dma_bank[addr];
+    }
+    return mem_dma_read(addr);
+}
+#endif
 
 /* Generic memory access.  */
 
@@ -1622,7 +1670,7 @@ void mem_initialize_trap_rom_c128(void)
     int i, j;
     DBG(("mem_initialize_trap_rom_c128"));
     /* copy mem read tables, except with the kernal replaced by trap ROM */
-    for (i = NUM_CONFIGS64; i < NUM_CONFIGS128; i++) {
+    for (i = NUM_CONFIGS64; i < NUM_CONFIGS; i++) {
         for (j = 0; j < 0x100; j++) {
             read_func_ptr_t readfunc = mem_read_tab_get(i, j);
             if (readfunc == c128memrom_kernal_read) {

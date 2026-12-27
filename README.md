@@ -1,13 +1,12 @@
-# vice-gsync: a personal fork of VICE
+# vice-grue: a personal fork of VICE
 
-## About this fork (vice-gsync)
+## About this fork (vice-grue)
 
-> **No G-Sync needed.** The name comes from the fork's first change, but
-> vice-gsync works on any display: a normal fixed-refresh monitor is fine, and
-> no G-Sync or FreeSync screen is required. The audio changes and the added
-> features work the same everywhere.
+> **Formerly vice-gsync.** Same fork, new name since VICE 3.11: it does much
+> more than G-Sync by now. It works on any display: a normal fixed-refresh
+> monitor is fine, and no G-Sync or FreeSync screen is required.
 
-This fork is upstream VICE with three kinds of changes:
+This fork is upstream VICE with these changes:
 
 - **Video stability:** smooth, evenly paced output, especially on VRR
   (G-Sync / FreeSync) displays.
@@ -15,10 +14,13 @@ This fork is upstream VICE with three kinds of changes:
   and boards.
 - **Missing features:** things real hardware or other tools have and VICE
   lacked.
+- **x128sc:** a C128 emulator with the cycle-exact VIC-II of x64sc, its timing
+  measured on a real PAL C128 (also at 2 MHz, and the Z80). It comes beside
+  x128.
 
 Details, reasons and settings for each change are in
 [FORK-CHANGES.md](FORK-CHANGES.md). Windows, macOS and Linux builds are on the
-[releases page](https://github.com/grue74/vice-gsync/releases). The fork keeps
+[releases page](https://github.com/grue74/vice-grue/releases). The fork keeps
 its settings in its own `vice-grue.ini` (`vice-gruerc` on Linux and macOS), so a
 stock VICE on the same computer keeps its `vice.ini`; on the first start the
 fork reads your existing `vice.ini` once.
@@ -109,15 +111,15 @@ to its folder) and [Git](https://git-scm.com), then in a Command Prompt or
 PowerShell:
 
 ```bat
-git clone https://github.com/grue74/vice-gsync.git
-cd vice-gsync
+git clone https://github.com/grue74/vice-grue.git
+cd vice-grue
 vice\build\windows\build.cmd --deps   & rem first time: installs the MSYS2 packages
 vice\build\windows\build.cmd          & rem later, e.g. after git pull
 ```
 
 It runs `autogen.sh` when needed, configures with the options of the releases
 in `vice\out\windows` and makes a ready-to-run folder with all DLLs:
-`vice\out\windows\GTK3VICE-3.10-local-win64\bin\x64sc.exe`. The folder is
+`vice\out\windows\GTK3VICE-3.11-local-win64\bin\x64sc.exe`. The folder is
 made again on every build, so copy it elsewhere to keep one. `--no-dist`
 only builds, `--clean` starts from an empty build folder, `--name NAME`
 changes the folder name; extra configure options go after `--`.
@@ -127,8 +129,8 @@ changes the folder name; extra configure options go after `--`.
 One script does it all, after cloning and again after every `git pull`:
 
 ```sh
-git clone https://github.com/grue74/vice-gsync.git
-cd vice-gsync
+git clone https://github.com/grue74/vice-grue.git
+cd vice-grue
 vice/build/linux/build.sh --deps    # first time on Debian/Ubuntu/Mint
 vice/build/linux/build.sh           # later, e.g. after git pull
 x64sc                               # installed in ~/.local/bin
@@ -152,7 +154,8 @@ the script runs that whenever it is missing or out of date. It builds in
 ### Build on macOS (GTK3)
 
 Prebuilt Apple Silicon releases are available through the
-[Homebrew tap](https://github.com/muhmi/homebrew-vice-gsync):
+[Homebrew tap](https://github.com/muhmi/homebrew-vice-gsync) of muhmi's fork, which
+keeps the old name:
 
 ```sh
 brew tap muhmi/vice-gsync
@@ -177,7 +180,7 @@ cd vice
 make -j "$(sysctl -n hw.ncpu)"
 ```
 
-The emulators are in `vice/src/` (`x64sc`, `x128`, `vsid`, etc.).
+The emulators are in `vice/src/` (`x64sc`, `x128`, `x128sc`, `vsid`, etc.).
 `vice/src/x64sc --console --version` prints the version without initializing GTK.
 Add `--enable-x64` to configure to build the older `x64` emulator too.
 `--with-fastsid` is needed for FastSID in warp and for the HardSID USB engine's
@@ -195,6 +198,7 @@ Video:
 - Swap chain retry instead of rebuilding the device every frame.
 - Same pacing in the Linux/X11 OpenGL renderer (new, so far tested only under WSL).
 - GPU CRT shader render filter: curvature, scanline beams, phosphor mask, glow, afterglow (see below).
+- GPU CRT shader presets: Commodore 1084, Philips CM8833, Sony PVM and BVM, Panasonic BT-H1450Y and more, and your own.
 - Monochrome monitors in the GPU CRT shader: black & white, green or amber phosphor (`-VICIIcrtshadermonitor 1|2|3`).
 
 Audio (reSIDfp):
@@ -221,18 +225,22 @@ Features:
 - WASAPI sound driver on Windows.
 - Status bar mixer: C1/C2 and the other filter sliders.
 - Larger settings dialog; pages that don't fit scroll.
+- Window size presets, 50-600 % (Preferences > Window size; 100 % = one C64 pixel per screen pixel). The window keeps its size when the CRT or mixer controls under the screen are closed.
 - Refresh rate shown with two decimals.
+- Status bar shows how long the emulated machine has been running, since its last reset (by Jarno Heikkinen).
 - CMake / Visual Studio (MSVC + vcpkg) build.
 - Remote monitor works with telnet clients such as PuTTY.
 - Monitor screen editor, in the monitor window and over telnet (PuTTY): move the cursor up to an `m` line, type over the bytes, press Return (on a `d` line: change the instruction or its bytes); C64 font and PETSCII or screen code text. Settings > Monitor: screen editor or line editing, folder for device 0 files.
 - CSDb screenshot: unfiltered PNG with the normal borders (384x272 on PAL), whatever the border mode (Snapshot menu).
-- GPU CRT shader screenshots and videos: the shader picture (scanlines, mask, curvature, afterglow) at 1440x1080, sound in sync.
+- GPU CRT shader screenshots and videos: the shader picture (scanlines, mask, curvature, afterglow), sound in sync.
+- Video recording size: automatic, or 720, 1080, 1440 or 2160 lines, 4:3 or 16:9 with black bars at the sides (3840x2160 for YouTube).
 - Opt-in FastSID in warp (Settings > Audio > Sound, `-soundwarpfastsid`): warp about 50-75 % faster with reSIDfp; SID reads then come from FastSID, so it is off by default. The chosen engine comes back after warp.
 - Windows release with MIDI, ethernet, FastSID, GIF screenshots, MP3 decoding, web links, HardSID USB and USBSID-Pico built in.
 
 Fixes:
 - Kernal traps work again: T64 files load and autostart, LOAD from disk with true drive emulation off works (broken upstream since 2026-11-21).
 - T64 with several files is attached, not autostarted; LOAD works at once.
+- REU swaps in x64sc keep step with the screen as on a real 17xx (bad lines and sprites), checked against VICE's recordings from real units.
 - Much faster GUI on Windows: the GUI fonts stay cached.
 - MIDI bytes sent at the real wire speed.
 
@@ -252,6 +260,19 @@ Alt-Shift-G elsewhere), a small window that stays open
 beside the emulator so every change shows while it runs. Each setting is also a
 command line option (below for the C64; other machines use their chip name
 instead of `VICII`). All settings: [FORK-CHANGES.md](FORK-CHANGES.md), section 13.
+
+**Presets** at the top of the controls set the whole look at once: Commodore
+1084, Philips CM8833, Sony PVM, Sony BVM, Panasonic BT-H1450Y, Trinitron TV, old
+colour TV, green and amber monitor, black & white TV. The masks follow the real
+tubes, the other values are chosen by eye. "Save as..." keeps your own settings
+as a preset. The Sony presets use a screen curved sideways only and the faint
+damper wires of an aperture grille, both adjustable.
+
+**S-Video signal** (experimental, its PAL decoding is not right yet; off by default, `-VICIIcrtshadersvideo`; C64, C128, VIC-20,
+Plus/4) shows the picture as a monitor does from the machine's luma + chroma
+output, after the S-Video shaders of the Denise emulator: softer edges, colour
+bleeding, the VIC-II's faint vertical stripes, and noise and line jitter if
+wanted. By Jarno Heikkinen. Settings: FORK-CHANGES.md, section 39.
 
 The shader source is [`crt.hlsl`](vice/data/Metal/crt.hlsl). glslang 16.7.0 and
 SPIRV-Cross 1.4.363.0 generate its Metal, desktop OpenGL and WebGL2 shaders;

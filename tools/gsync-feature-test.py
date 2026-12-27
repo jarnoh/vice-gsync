@@ -17,6 +17,10 @@ SHADER = {
     "Bloom": (0, 90), "Halation": (0, 60), "Vignette": (0, 80),
     "Convergence": (0, 60), "Afterglow": (0, 60),
     "AfterglowColour": (0, 80), "Monitor": (0, 3), "PALEmulation": (0, 1),
+    "SVideo": (0, 1), "SVideoBandwidth": (1, 21), "SVideoLumaRise": (10, 40),
+    "SVideoLumaFall": (10, 40), "SVideoStripes": (0, 250), "SVideoLumaNoise": (0, 50),
+    "SVideoChromaNoise": (0, 50), "SVideoJitter": (0, 100),
+    "Cylinder": (0, 1), "DamperWires": (0, 2), "DamperStrength": (0, 100),
 }
 VISUAL = {
     "renderer": (["-VICIIfilter", "1"],
@@ -226,7 +230,7 @@ def main():
     args = parser.parse_args()
     if (args.step or args.dry_run) and not args.visual:
         parser.error("--step and --dry-run require --visual")
-    output = args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix="vice-gsync-test-"))
+    output = args.output.resolve() if args.output else Path(tempfile.mkdtemp(prefix="vice-grue-test-"))
     output.mkdir(parents=True, exist_ok=True)
     print(f"Evidence: {output}", flush=True)
     if args.stats:
