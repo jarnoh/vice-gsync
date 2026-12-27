@@ -407,7 +407,8 @@ typedef struct {
     float persistence;
     float decay;
     float have_previous;
-    float pad[2];
+    float headroom;
+    float linear_out;
 } metal_beam_constants_t;
 
 static NSString *const metalBeamShaderSource = @
@@ -421,7 +422,8 @@ static NSString *const metalBeamShaderSource = @
     "    float persistence;\n"
     "    float decay;\n"
     "    float have_previous;\n"
-    "    float2 pad;\n"
+    "    float headroom;\n"
+    "    float linear_out;\n"
     "};\n"
     "struct BeamOut { float4 position [[position]]; };\n"
     "vertex BeamOut vice_beam_vs(uint vid [[vertex_id]]) {\n"
@@ -435,14 +437,15 @@ static NSString *const metalBeamShaderSource = @
     "}\n"
     "static float3 pulse(float3 c, float since, constant BeamConstants &u) {\n"
     "    float3 energy = pow(clamp(c, 0.0, 1.0), float3(u.gamma)) * u.subframes;\n"
+    "    float peak = max(u.headroom, 1.0);\n"
     "    float3 h = float3(u.persistence);\n"
-    "    float3 full = emitted(float3(u.subframes), float3(1.0), h, u.decay);\n"
-    "    float3 a = clamp(energy / max(full, float3(1e-6)), 0.0, 1.0);\n"
+    "    float3 full = emitted(float3(u.subframes), float3(peak), h, u.decay);\n"
+    "    float3 a = clamp(energy / max(full, float3(1e-6)), 0.0, peak);\n"
     "    float3 lo = h;\n"
     "    float3 hi = float3(u.subframes);\n"
     "    for (int i = 0; i < 14; i++) {\n"
     "        float3 mid = (lo + hi) * 0.5;\n"
-    "        float3 more = step(emitted(float3(u.subframes), float3(1.0), mid, u.decay), energy);\n"
+    "        float3 more = step(emitted(float3(u.subframes), float3(peak), mid, u.decay), energy);\n"
     "        lo = mix(lo, mid, more);\n"
     "        hi = mix(mid, hi, more);\n"
     "    }\n"
@@ -458,12 +461,22 @@ static NSString *const metalBeamShaderSource = @
     "    float4 c = source.read(xy);\n"
     "    if (in.position.x < u.rect.x || in.position.x >= u.rect.z\n"
     "        || in.position.y < u.rect.y || in.position.y >= u.rect.w) {\n"
+    "        if (u.linear_out > 0.5) return float4(pow(clamp(c.rgb, 0.0, 1.0), float3(u.gamma)), 1.0);\n"
     "        return c;\n"
     "    }\n"
     "    float3 p = u.have_previous > 0.5 ? previous.read(xy).rgb : c.rgb;\n"
     "    float beam = clamp((in.position.y - u.rect.y) / max(u.rect.w - u.rect.y, 1.0), 0.0, 1.0) * u.subframes;\n"
     "    float3 lit = pulse(c.rgb, u.subframe - beam, u) + pulse(p, u.subframe - beam + u.subframes, u);\n"
+    "    if (u.linear_out > 0.5) return float4(clamp(lit, 0.0, max(u.headroom, 1.0)), 1.0);\n"
     "    return float4(pow(clamp(lit, 0.0, 1.0), float3(1.0 / u.gamma)), 1.0);\n"
+    "}\n"
+    "fragment float4 vice_hdr_blit_fs(BeamOut in [[stage_in]],\n"
+    "                                 constant BeamConstants &u [[buffer(0)]],\n"
+    "                                 texture2d<float> source [[texture(0)]]) {\n"
+    "    float4 c = source.read(uint2(in.position.xy));\n"
+    "    float3 lin = pow(clamp(c.rgb, 0.0, 1.0), float3(u.gamma));\n"
+    "    float boost = min(max(u.headroom, 1.0), 1.8);\n"
+    "    return float4(lin * boost, 1.0);\n"
     "}\n";
 
 - (BOOL)prepareBeamWidth:(unsigned int)width height:(unsigned int)height
@@ -474,19 +487,28 @@ static NSString *const metalBeamShaderSource = @
         id<MTLLibrary> lib = [device newLibraryWithSource:metalBeamShaderSource options:nil error:&error];
         id<MTLFunction> vs = [lib newFunctionWithName:@"vice_beam_vs"];
         id<MTLFunction> fs = [lib newFunctionWithName:@"vice_beam_fs"];
+        id<MTLFunction> hfs = [lib newFunctionWithName:@"vice_hdr_blit_fs"];
         MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
         desc.vertexFunction = vs;
         desc.fragmentFunction = fs;
         desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
         if (vs && fs) {
             beamPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+            beamPipelineHDR = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        }
+        if (vs && hfs) {
+            desc.fragmentFunction = hfs;
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+            hdrBlitPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
         }
         [desc release];
         [vs release];
         [fs release];
+        [hfs release];
         [lib release];
-        if (!beamPipeline) {
-            NSLog(@"VICE Metal: CRT beam simulation shader failed: %@", error);
+        if (!beamPipeline || !beamPipelineHDR || !hdrBlitPipeline) {
+            NSLog(@"VICE Metal: CRT beam/HDR shader failed: %@", error);
             beamFailed = YES;
             return NO;
         }
@@ -517,6 +539,7 @@ static NSString *const metalBeamShaderSource = @
 
 - (ViceMetalSubmission *)presentBeamSubframe:(int)subframe of:(int)subframes
     persistence:(int)persistence decay:(int)decay rect:(const float[4])rect
+    headroom:(float)headroom hdr:(BOOL)hdr
     frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target
 {
     [inflight wait];
@@ -542,17 +565,77 @@ static NSString *const metalBeamShaderSource = @
     u.persistence = (float)subframes * (float)persistence / 100.0f;
     u.decay = fmaxf((float)subframes * (float)decay / 100.0f, 0.001f);
     u.have_previous = (beamHavePrevious && beamPreviousSubframes == subframes) ? 1.0f : 0.0f;
-    u.pad[0] = u.pad[1] = 0.0f;
+    u.headroom = hdr ? fmaxf(headroom, 1.0f) : 1.0f;
+    u.linear_out = hdr ? 1.0f : 0.0f;
 
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = drawable.texture;
     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [submission->command renderCommandEncoderWithDescriptor:pass];
-    [encoder setRenderPipelineState:beamPipeline];
+    [encoder setRenderPipelineState:hdr ? beamPipelineHDR : beamPipeline];
     [encoder setFragmentBytes:&u length:sizeof(u) atIndex:0];
     [encoder setFragmentTexture:beamTexture[beamCurrent] atIndex:0];
     [encoder setFragmentTexture:beamTexture[beamCurrent ^ 1] atIndex:1];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+
+    [submission->command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        [submission->condition lock];
+        submission->gpuTime = metal_now();
+        submission->gpuSucceeded = completed.status == MTLCommandBufferStatusCompleted;
+        submission->gpuDone = YES;
+        [submission->condition broadcast];
+        [submission->condition unlock];
+    }];
+    submission->submitted = metal_now();
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+        [submission->condition lock];
+        submission->presented = shown.presentedTime * 1000.0;
+        submission->presentationDone = YES;
+        [submission->condition broadcast];
+        [submission->condition unlock];
+    }];
+    if (target > 0) [submission->command presentDrawable:drawable atTime:target / 1000.0];
+    else [submission->command presentDrawable:drawable];
+    [submission->command commit];
+    submission->returned = metal_now();
+    inflight = [submission retain];
+    return submission;
+}
+
+- (ViceMetalSubmission *)presentHDRBlitHeadroom:(float)headroom
+    frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target
+{
+    [inflight wait];
+    [inflight release];
+    inflight = nil;
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    if (!drawable) {
+        unavailable++;
+        return nil;
+    }
+    double started = metal_now();
+    ViceMetalSubmission *submission = [[[ViceMetalSubmission alloc] init] autorelease];
+    submission->frame = frame;
+    submission->frame.pixels = NULL;
+    submission->started = started;
+    submission->command = [[queue commandBuffer] retain];
+
+    metal_beam_constants_t u;
+    memset(&u, 0, sizeof(u));
+    u.gamma = 2.2f;
+    u.headroom = fmaxf(headroom, 1.0f);
+    u.linear_out = 1.0f;
+
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = drawable.texture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder = [submission->command renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:hdrBlitPipeline];
+    [encoder setFragmentBytes:&u length:sizeof(u) atIndex:0];
+    [encoder setFragmentTexture:beamTexture[beamCurrent] atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
 
@@ -612,6 +695,8 @@ static NSString *const metalBeamShaderSource = @
         [beamTexture[i] release];
     }
     [beamPipeline release];
+    [beamPipelineHDR release];
+    [hdrBlitPipeline release];
     [crtPrevious release];
     [crtFieldTexture release];
     [queue release];
@@ -673,6 +758,7 @@ typedef struct {
     metal_capture_state capture_state;
     unsigned int capture_width, capture_height;
     uint8_t *capture_rgb;
+    BOOL hdr_active;
 } metal_context;
 
 static BOOL metal_capture_frame(metal_context *context, ViceMetalFrame frame,
@@ -821,6 +907,7 @@ static void metal_worker(void *job_data, void *pool_data)
         int beam_persistence = canvas->videoconfig->crt_beam_persistence;
         int beam_decay = canvas->videoconfig->crt_beam_decay;
         BOOL beam_fullscreen = canvas->videoconfig->fullscreen_enabled != 0;
+        BOOL want_hdr = canvas->videoconfig->crt_shader_hdr != 0;
         float vw = context->width, vh = context->height;
         if (canvas->videoconfig->aspect_mode != VIDEO_ASPECT_MODE_NONE && vw > 0 && vh > 0) {
             float viewport = frame.rotate ? vh / vw : vw / vh;
@@ -899,6 +986,28 @@ static void metal_worker(void *job_data, void *pool_data)
         }
         unsigned int dw = (unsigned int)layer.drawableSize.width;
         unsigned int dh = (unsigned int)layer.drawableSize.height;
+        BOOL use_hdr = want_hdr && [context->renderer prepareBeamWidth:dw height:dh];
+        if (use_hdr != context->hdr_active) {
+            if (use_hdr) {
+                layer.pixelFormat = MTLPixelFormatRGBA16Float;
+                layer.wantsExtendedDynamicRangeContent = YES;
+                CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+                layer.colorspace = cs;
+                CGColorSpaceRelease(cs);
+            } else {
+                layer.wantsExtendedDynamicRangeContent = NO;
+                layer.colorspace = nil;
+                layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            }
+            context->hdr_active = use_hdr;
+        }
+        float headroom = 1.0f;
+        if (use_hdr) {
+            NSScreen *scr = [NSScreen mainScreen];
+            if (scr) {
+                headroom = (float)fmax(1.0, scr.maximumExtendedDynamicRangeColorComponentValue);
+            }
+        }
         if (beam_subframes >= 2 && [context->renderer prepareBeamWidth:dw height:dh]) {
             if (layer.maximumDrawableCount != 3) {
                 layer.maximumDrawableCount = 3;
@@ -921,13 +1030,26 @@ static void metal_worker(void *job_data, void *pool_data)
                 sf_frame.presentID = sf == 0 ? frame.presentID : ++context->present_id;
                 ViceMetalSubmission *record = [context->renderer presentBeamSubframe:sf
                     of:beam_subframes persistence:beam_persistence decay:beam_decay
-                    rect:rect frame:sf_frame layer:layer target:sf_frame.target];
+                    rect:rect headroom:headroom hdr:use_hdr
+                    frame:sf_frame layer:layer target:sf_frame.target];
                 if (sf == 0 && record) {
                     [context->feedback release];
                     context->feedback = [record retain];
                 }
             }
             [context->renderer finishBeamFrame:beam_subframes];
+        } else if (use_hdr) {
+            [context->renderer resetBeamHistory];
+            if (layer.maximumDrawableCount != drawable_count) {
+                layer.maximumDrawableCount = drawable_count;
+            }
+            [context->renderer renderBeamSource:frame];
+            ViceMetalSubmission *record = [context->renderer presentHDRBlitHeadroom:headroom
+                frame:frame layer:layer target:frame.target];
+            if (record) {
+                [context->feedback release];
+                context->feedback = [record retain];
+            }
         } else {
             [context->renderer resetBeamHistory];
             if (layer.maximumDrawableCount != drawable_count) {

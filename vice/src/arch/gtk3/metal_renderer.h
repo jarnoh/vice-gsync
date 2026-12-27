@@ -63,7 +63,7 @@ typedef struct {
     unsigned int crtCurrent;
     uint64_t crtSequence;
     BOOL crtActive;
-    id<MTLRenderPipelineState> beamPipeline;
+    id<MTLRenderPipelineState> beamPipeline, beamPipelineHDR, hdrBlitPipeline;
     id<MTLTexture> beamTexture[2];
     unsigned int beamCurrent;
     BOOL beamHavePrevious;
@@ -88,6 +88,9 @@ typedef struct {
 - (void)renderBeamSource:(ViceMetalFrame)frame;
 - (ViceMetalSubmission *)presentBeamSubframe:(int)subframe of:(int)subframes
     persistence:(int)persistence decay:(int)decay rect:(const float[4])rect
+    headroom:(float)headroom hdr:(BOOL)hdr
+    frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target;
+- (ViceMetalSubmission *)presentHDRBlitHeadroom:(float)headroom
     frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target;
 - (void)finishBeamFrame:(int)subframes;
 - (void)resetBeamHistory;

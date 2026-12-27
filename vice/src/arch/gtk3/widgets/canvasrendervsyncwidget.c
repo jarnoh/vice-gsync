@@ -194,6 +194,19 @@ GtkWidget *canvas_render_vsync_widget_create(const char *chip)
                 "instead of going dark at once. The fade time is given in percent of a frame. "
                 "0 = no afterglow; higher values soften the flicker but leave a trail behind moving objects.");
         gtk_grid_attach(GTK_GRID(grid), decay_widget, 0, row++, 1, 1);
+
+#ifdef MACOS_COMPILE
+        {
+            GtkWidget *hdr_widget = vice_gtk3_resource_check_button_new_sprintf(
+                    "%sCRTShaderHDR",
+                    "HDR / Extended Dynamic Range (EDR) output (Metal, XDR / HDR displays)",
+                    chip);
+            gtk_widget_set_tooltip_text(hdr_widget,
+                    "Use 16-bit linear EDR on Metal so CRT beam simulation and phosphor masks "
+                    "can use HDR peak brightness headroom instead of dimming or stretching pulses.");
+            gtk_grid_attach(GTK_GRID(grid), hdr_widget, 0, row++, 1, 1);
+        }
+#endif
     }
 
     gtk_widget_show_all(grid);

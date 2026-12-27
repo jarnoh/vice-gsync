@@ -837,6 +837,12 @@ static int set_crt_shader_bezel(int val, void *canvas)
 }
 #endif
 
+static int set_crt_shader_hdr(int val, void *canvas)
+{
+    ((video_canvas_t *)canvas)->videoconfig->crt_shader_hdr = val ? 1 : 0;
+    return 0;
+}
+
 /* GPU CRT shader: S-Video random line offset */
 static int set_crt_shader_svideo_jitter(int val, void *canvas)
 {
@@ -891,6 +897,7 @@ static const char * const vname_chip_gloptions_int[] = {
     "CRTShaderDisplay",
     "CRTShaderBezel",
 #endif
+    "CRTShaderHDR",
     NULL };
 
 /** \brief  Resource registration template for "${CHIP}AspectMode"
@@ -946,6 +953,7 @@ static resource_int_t resources_chip_gloptions_int[] =
     { NULL, 1                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_display, NULL },
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_bezel, NULL },
 #endif
+    { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_hdr, NULL },
     RESOURCE_INT_LIST_END
 };
 
@@ -1617,6 +1625,9 @@ int video_resources_chip_init(const char *chipname,
 #ifdef VICE_LIBRA
         resources_chip_gloptions_int[39].value_ptr = &((*canvas)->videoconfig->crt_shader_display);
         resources_chip_gloptions_int[40].value_ptr = &((*canvas)->videoconfig->crt_shader_bezel);
+        resources_chip_gloptions_int[41].value_ptr = &((*canvas)->videoconfig->crt_shader_hdr);
+#else
+        resources_chip_gloptions_int[39].value_ptr = &((*canvas)->videoconfig->crt_shader_hdr);
 #endif
 
         /* beam simulation persistence/decay: the fork's VIC-II defaults */
