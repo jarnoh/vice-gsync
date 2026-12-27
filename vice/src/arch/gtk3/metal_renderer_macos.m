@@ -398,6 +398,199 @@ failed:
     }
     return [self drawFrame:frame texture:drawable.texture drawable:drawable target:target];
 }
+
+typedef struct {
+    float rect[4];
+    float subframe;
+    float subframes;
+    float gamma;
+    float persistence;
+    float decay;
+    float have_previous;
+    float pad[2];
+} metal_beam_constants_t;
+
+static NSString *const metalBeamShaderSource = @
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct BeamConstants {\n"
+    "    float4 rect;\n"
+    "    float subframe;\n"
+    "    float subframes;\n"
+    "    float gamma;\n"
+    "    float persistence;\n"
+    "    float decay;\n"
+    "    float have_previous;\n"
+    "    float2 pad;\n"
+    "};\n"
+    "struct BeamOut { float4 position [[position]]; };\n"
+    "vertex BeamOut vice_beam_vs(uint vid [[vertex_id]]) {\n"
+    "    float2 uv = float2(float((vid << 1) & 2), float(vid & 2));\n"
+    "    BeamOut o;\n"
+    "    o.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);\n"
+    "    return o;\n"
+    "}\n"
+    "static float3 emitted(float3 t, float3 a, float3 h, float decay) {\n"
+    "    return a * (min(t, h) + decay * (1.0 - exp(-max(t - h, 0.0) / decay)));\n"
+    "}\n"
+    "static float3 pulse(float3 c, float since, constant BeamConstants &u) {\n"
+    "    float3 energy = pow(clamp(c, 0.0, 1.0), float3(u.gamma)) * u.subframes;\n"
+    "    float3 h = float3(u.persistence);\n"
+    "    float3 full = emitted(float3(u.subframes), float3(1.0), h, u.decay);\n"
+    "    float3 a = clamp(energy / max(full, float3(1e-6)), 0.0, 1.0);\n"
+    "    float3 lo = h;\n"
+    "    float3 hi = float3(u.subframes);\n"
+    "    for (int i = 0; i < 14; i++) {\n"
+    "        float3 mid = (lo + hi) * 0.5;\n"
+    "        float3 more = step(emitted(float3(u.subframes), float3(1.0), mid, u.decay), energy);\n"
+    "        lo = mix(lo, mid, more);\n"
+    "        hi = mix(mid, hi, more);\n"
+    "    }\n"
+    "    h = mix(h, (lo + hi) * 0.5, step(full, energy));\n"
+    "    return emitted(float3(clamp(since + 1.0, 0.0, u.subframes)), a, h, u.decay)\n"
+    "         - emitted(float3(clamp(since, 0.0, u.subframes)), a, h, u.decay);\n"
+    "}\n"
+    "fragment float4 vice_beam_fs(BeamOut in [[stage_in]],\n"
+    "                             constant BeamConstants &u [[buffer(0)]],\n"
+    "                             texture2d<float> source [[texture(0)]],\n"
+    "                             texture2d<float> previous [[texture(1)]]) {\n"
+    "    uint2 xy = uint2(in.position.xy);\n"
+    "    float4 c = source.read(xy);\n"
+    "    if (in.position.x < u.rect.x || in.position.x >= u.rect.z\n"
+    "        || in.position.y < u.rect.y || in.position.y >= u.rect.w) {\n"
+    "        return c;\n"
+    "    }\n"
+    "    float3 p = u.have_previous > 0.5 ? previous.read(xy).rgb : c.rgb;\n"
+    "    float beam = clamp((in.position.y - u.rect.y) / max(u.rect.w - u.rect.y, 1.0), 0.0, 1.0) * u.subframes;\n"
+    "    float3 lit = pulse(c.rgb, u.subframe - beam, u) + pulse(p, u.subframe - beam + u.subframes, u);\n"
+    "    return float4(pow(clamp(lit, 0.0, 1.0), float3(1.0 / u.gamma)), 1.0);\n"
+    "}\n";
+
+- (BOOL)prepareBeamWidth:(unsigned int)width height:(unsigned int)height
+{
+    if (beamFailed || width == 0 || height == 0) return NO;
+    if (!beamPipeline) {
+        NSError *error = nil;
+        id<MTLLibrary> lib = [device newLibraryWithSource:metalBeamShaderSource options:nil error:&error];
+        id<MTLFunction> vs = [lib newFunctionWithName:@"vice_beam_vs"];
+        id<MTLFunction> fs = [lib newFunctionWithName:@"vice_beam_fs"];
+        MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+        desc.vertexFunction = vs;
+        desc.fragmentFunction = fs;
+        desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        if (vs && fs) {
+            beamPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        }
+        [desc release];
+        [vs release];
+        [fs release];
+        [lib release];
+        if (!beamPipeline) {
+            NSLog(@"VICE Metal: CRT beam simulation shader failed: %@", error);
+            beamFailed = YES;
+            return NO;
+        }
+    }
+    if (!beamTexture[0] || beamTexture[0].width != width || beamTexture[0].height != height) {
+        for (int i = 0; i < 2; i++) {
+            [beamTexture[i] release];
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
+                MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            desc.storageMode = MTLStorageModePrivate;
+            beamTexture[i] = [device newTextureWithDescriptor:desc];
+            if (!beamTexture[i]) {
+                beamFailed = YES;
+                return NO;
+            }
+        }
+        beamHavePrevious = NO;
+    }
+    return YES;
+}
+
+- (void)renderBeamSource:(ViceMetalFrame)frame
+{
+    ViceMetalSubmission *sub = [self drawFrame:frame texture:beamTexture[beamCurrent] drawable:nil target:0];
+    [sub wait];
+}
+
+- (ViceMetalSubmission *)presentBeamSubframe:(int)subframe of:(int)subframes
+    persistence:(int)persistence decay:(int)decay rect:(const float[4])rect
+    frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target
+{
+    [inflight wait];
+    [inflight release];
+    inflight = nil;
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    if (!drawable) {
+        unavailable++;
+        return nil;
+    }
+    double started = metal_now();
+    ViceMetalSubmission *submission = [[[ViceMetalSubmission alloc] init] autorelease];
+    submission->frame = frame;
+    submission->frame.pixels = NULL;
+    submission->started = started;
+    submission->command = [[queue commandBuffer] retain];
+
+    metal_beam_constants_t u;
+    memcpy(u.rect, rect, sizeof(u.rect));
+    u.subframe = (float)subframe;
+    u.subframes = (float)subframes;
+    u.gamma = 2.2f;
+    u.persistence = (float)subframes * (float)persistence / 100.0f;
+    u.decay = fmaxf((float)subframes * (float)decay / 100.0f, 0.001f);
+    u.have_previous = (beamHavePrevious && beamPreviousSubframes == subframes) ? 1.0f : 0.0f;
+    u.pad[0] = u.pad[1] = 0.0f;
+
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = drawable.texture;
+    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder = [submission->command renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:beamPipeline];
+    [encoder setFragmentBytes:&u length:sizeof(u) atIndex:0];
+    [encoder setFragmentTexture:beamTexture[beamCurrent] atIndex:0];
+    [encoder setFragmentTexture:beamTexture[beamCurrent ^ 1] atIndex:1];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+
+    [submission->command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        [submission->condition lock];
+        submission->gpuTime = metal_now();
+        submission->gpuSucceeded = completed.status == MTLCommandBufferStatusCompleted;
+        submission->gpuDone = YES;
+        [submission->condition broadcast];
+        [submission->condition unlock];
+    }];
+    submission->submitted = metal_now();
+    [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+        [submission->condition lock];
+        submission->presented = shown.presentedTime * 1000.0;
+        submission->presentationDone = YES;
+        [submission->condition broadcast];
+        [submission->condition unlock];
+    }];
+    if (target > 0) [submission->command presentDrawable:drawable atTime:target / 1000.0];
+    else [submission->command presentDrawable:drawable];
+    [submission->command commit];
+    submission->returned = metal_now();
+    inflight = [submission retain];
+    return submission;
+}
+
+- (void)finishBeamFrame:(int)subframes
+{
+    beamCurrent ^= 1;
+    beamHavePrevious = YES;
+    beamPreviousSubframes = subframes;
+}
+
+- (void)resetBeamHistory
+{
+    beamHavePrevious = NO;
+}
 - (void)dealloc
 {
     [inflight wait];
@@ -416,7 +609,9 @@ failed:
     for (int i = 0; i < 2; i++) {
         [crtHistory[i] release];
         [crtGlow[i] release];
+        [beamTexture[i] release];
     }
+    [beamPipeline release];
     [crtPrevious release];
     [crtFieldTexture release];
     [queue release];
@@ -621,6 +816,11 @@ static void metal_worker(void *job_data, void *pool_data)
         BOOL paced = canvas->videoconfig->vsync && canvas->videoconfig->frame_pacing
                      && !vsync_get_warp_mode();
         int doubling = canvas->videoconfig->frame_doubling;
+        int beam_sim = canvas->videoconfig->crt_beam_sim;
+        int beam_when = canvas->videoconfig->crt_beam_sim_when;
+        int beam_persistence = canvas->videoconfig->crt_beam_persistence;
+        int beam_decay = canvas->videoconfig->crt_beam_decay;
+        BOOL beam_fullscreen = canvas->videoconfig->fullscreen_enabled != 0;
         float vw = context->width, vh = context->height;
         if (canvas->videoconfig->aspect_mode != VIDEO_ASPECT_MODE_NONE && vw > 0 && vh > 0) {
             float viewport = frame.rotate ? vh / vw : vw / vh;
@@ -688,18 +888,61 @@ static void metal_worker(void *job_data, void *pool_data)
         }
         unsigned int drawable_count = opengl_pacing_metal_drawable_count(
             &context->pacing, doubling, is_new && paced);
-        if (layer.maximumDrawableCount != drawable_count) {
-            layer.maximumDrawableCount = drawable_count;
+        int beam_subframes = 0;
+        if (is_new && paced && beam_sim && (beam_when == 0 || beam_fullscreen)) {
+            int display_hz = context->pacing.display_hz;
+            if (display_hz > 1 && frame.nominal > 0) {
+                int sf = (int)floor(display_hz * frame.nominal / (1000.0 * 1.1));
+                if (sf > 8) sf = 8;
+                if (sf >= 2) beam_subframes = sf;
+            }
         }
-        ViceMetalSubmission *record = metal_submit(context, frame, layer);
-        context->feedback = [record retain];
-        if (drawable_count == 3) {
-            frame.kind = 'R';
-            frame.target += context->pacing.period_ms * 0.5;
-            frame.planned = 0;
-            if (metal_now() < frame.target) {
-                frame.presentID = ++context->present_id;
-                metal_submit(context, frame, layer);
+        unsigned int dw = (unsigned int)layer.drawableSize.width;
+        unsigned int dh = (unsigned int)layer.drawableSize.height;
+        if (beam_subframes >= 2 && [context->renderer prepareBeamWidth:dw height:dh]) {
+            if (layer.maximumDrawableCount != 3) {
+                layer.maximumDrawableCount = 3;
+            }
+            [context->renderer renderBeamSource:frame];
+            float pic_w = (float)dw * frame.scaleX;
+            float pic_h = (float)dh * frame.scaleY;
+            float rect[4] = {
+                ((float)dw - pic_w) * 0.5f,
+                ((float)dh - pic_h) * 0.5f,
+                ((float)dw + pic_w) * 0.5f,
+                ((float)dh + pic_h) * 0.5f
+            };
+            double base_target = frame.target;
+            for (int sf = 0; sf < beam_subframes; sf++) {
+                ViceMetalFrame sf_frame = frame;
+                sf_frame.kind = sf == 0 ? 'N' : 'R';
+                sf_frame.target = base_target + sf * context->pacing.period_ms / beam_subframes;
+                sf_frame.planned = sf == 0 ? frame.planned : 0;
+                sf_frame.presentID = sf == 0 ? frame.presentID : ++context->present_id;
+                ViceMetalSubmission *record = [context->renderer presentBeamSubframe:sf
+                    of:beam_subframes persistence:beam_persistence decay:beam_decay
+                    rect:rect frame:sf_frame layer:layer target:sf_frame.target];
+                if (sf == 0 && record) {
+                    [context->feedback release];
+                    context->feedback = [record retain];
+                }
+            }
+            [context->renderer finishBeamFrame:beam_subframes];
+        } else {
+            [context->renderer resetBeamHistory];
+            if (layer.maximumDrawableCount != drawable_count) {
+                layer.maximumDrawableCount = drawable_count;
+            }
+            ViceMetalSubmission *record = metal_submit(context, frame, layer);
+            context->feedback = [record retain];
+            if (drawable_count == 3) {
+                frame.kind = 'R';
+                frame.target += context->pacing.period_ms * 0.5;
+                frame.planned = 0;
+                if (metal_now() < frame.target) {
+                    frame.presentID = ++context->present_id;
+                    metal_submit(context, frame, layer);
+                }
             }
         }
         pthread_mutex_lock(&context->capture_lock);

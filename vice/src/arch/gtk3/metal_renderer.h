@@ -63,6 +63,12 @@ typedef struct {
     unsigned int crtCurrent;
     uint64_t crtSequence;
     BOOL crtActive;
+    id<MTLRenderPipelineState> beamPipeline;
+    id<MTLTexture> beamTexture[2];
+    unsigned int beamCurrent;
+    BOOL beamHavePrevious;
+    int beamPreviousSubframes;
+    BOOL beamFailed;
 #ifdef VICE_LIBRA
     libra_mtl_filter_chain_t kokoChain;
     id<MTLTexture> kokoOutput;
@@ -78,6 +84,13 @@ typedef struct {
 - (ViceMetalSubmission *)drawFrame:(ViceMetalFrame)frame texture:(id<MTLTexture>)texture
     drawable:(id<CAMetalDrawable>)drawable target:(double)target;
 - (ViceMetalSubmission *)presentFrame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target;
+- (BOOL)prepareBeamWidth:(unsigned int)width height:(unsigned int)height;
+- (void)renderBeamSource:(ViceMetalFrame)frame;
+- (ViceMetalSubmission *)presentBeamSubframe:(int)subframe of:(int)subframes
+    persistence:(int)persistence decay:(int)decay rect:(const float[4])rect
+    frame:(ViceMetalFrame)frame layer:(CAMetalLayer *)layer target:(double)target;
+- (void)finishBeamFrame:(int)subframes;
+- (void)resetBeamHistory;
 @end
 #endif
 
