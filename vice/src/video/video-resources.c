@@ -734,6 +734,12 @@ static int set_crt_shader_afterglow(int val, void *canvas)
     return 0;
 }
 
+static int set_crt_shader_hdr(int val, void *canvas)
+{
+    ((video_canvas_t *)canvas)->videoconfig->crt_shader_hdr = val ? 1 : 0;
+    return 0;
+}
+
 static const char * const vname_chip_gloptions_int[] = {
     "AspectMode",
     "GLFilter",
@@ -766,6 +772,7 @@ static const char * const vname_chip_gloptions_int[] = {
     "CRTBeamSimWhen",
     "CRTShaderMaskBend",
     "CRTShaderEdgeBow",
+    "CRTShaderHDR",
     NULL };
 
 /** \brief  Resource registration template for "${CHIP}AspectMode"
@@ -809,6 +816,7 @@ static resource_int_t resources_chip_gloptions_int[] =
 #endif
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_mask_bend, NULL },
     { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_edge_bow, NULL },
+    { NULL, 0                     , RES_EVENT_NO, NULL, NULL, set_crt_shader_hdr, NULL },
     RESOURCE_INT_LIST_END
 };
 
@@ -1469,6 +1477,7 @@ int video_resources_chip_init(const char *chipname,
         resources_chip_gloptions_int[28].value_ptr = &((*canvas)->videoconfig->crt_beam_sim_when);
         resources_chip_gloptions_int[29].value_ptr = &((*canvas)->videoconfig->crt_shader_mask_bend);
         resources_chip_gloptions_int[30].value_ptr = &((*canvas)->videoconfig->crt_shader_edge_bow);
+        resources_chip_gloptions_int[31].value_ptr = &((*canvas)->videoconfig->crt_shader_hdr);
 
         /* beam simulation persistence/decay: the fork's VIC-II defaults */
         resources_chip_gloptions_int[7].factory_value = 50;
